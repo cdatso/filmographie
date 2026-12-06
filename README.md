@@ -1,55 +1,36 @@
 # filmographie
 
-**Statut : prototype d'apprentissage.** Préparé en amont de l'atelier
-AI-Shift du 26/08/2026 (Creagora, Namur), dont la chaîne technique
-imposée est : repo GitHub + backend Supabase + déploiement Netlify. Ce
-dépôt parcourt la même chaîne à froid, sur une matière qui appartient à
-AH, avant le jour J.
+La filmographie de Christo Datso, publiée sous `https://www.cdatso.be/filmographie/`.
 
-Question de fin explicite, non tranchée ici : garder / migrer / éteindre.
+## D'où vient la page
 
-## La chaîne, en quatre temps
+`index.html`, à la racine de ce dépôt, est générée par `outils/generer-page.py` depuis un classeur
+Excel tenu à la main (feuille « Films DB »). Le classeur n'est pas dans ce dépôt et n'y entre
+jamais : il porte des colonnes personnelles qui ne sont pas publiées.
 
-1. **CSV source** (chez AH, hors de ce dépôt) — un export de filmographie,
-   encodage CP1252, séparateur `;`.
-2. **Préparation** — `outils\preparer-filmographie.py` convertit vers
-   `donnees\filmographie-utf8.csv` (UTF-8 sans BOM, RFC4180, 11 colonnes
-   typées).
-3. **Table Supabase** — `supabase\` contient le script de création de
-   table, les contrôles post-import et le guide de chargement.
-4. **Page statique** — `index.html`, à la racine de ce dépôt, régénérée
-   par `outils\generer-page.py` depuis la table Supabase (lecture seule,
-   `GET` uniquement). Publiée sous
-   `https://www.cdatso.be/filmographie/` (geste d'AH : création du dépôt
-   GitHub, remote, push, activation de Pages — voir la note de remise du
-   temps (b), `claude-config\mandats\FOR\BKL-FOR-003\`).
+Le générateur ne lit que onze colonnes : titre, titre original, catégorie, nom de famille du
+réalisateur, réalisateur, muet, noir et blanc, durée, année, genres, pays. Il retire les doublons
+stricts, regroupe les saisons et les épisodes sous le titre de leur série, et écrit une page
+autoportante : tableau lisible sans JavaScript, tri et filtres par un script écrit dans la page,
+aucune ressource externe.
 
-**La source de vérité est la table Supabase.** La page publique n'en est
-qu'un dérivé, régénérable — jamais éditée à la main.
+## Régénérer la page
 
-### Régénérer la page
+Sur une copie du classeur, jamais sur l'original :
 
-```
-python outils\generer-page.py --acces <chemin du fichier hors dépôt contenant l'URL et la clé publique>
-```
+    python -B -I outils/generer-page.py --classeur <copie.xlsx> --sortie index.html
+    python -B -I outils/verifier-page.py --classeur <copie.xlsx> --page index.html
 
-ou, sans fichier d'accès :
+`verifier-page.py` sort en code 0 seulement si tout passe : aucune valeur des colonnes non
+publiées dans la page, comptes cohérents, aucune ressource externe, aucun chemin local. La page
+n'est jamais éditée à la main.
 
-```
-python outils\generer-page.py --url <URL du projet Supabase> --cle <clé publique>
-```
+Prérequis : Python 3 et `openpyxl`.
 
-Le script pagine automatiquement, ne rend rien tant que le total mesuré
-n'est pas confirmé, et écrit `index.html` à la racine du dépôt (aucun
-paramètre `--sortie` requis pour le cas normal). Aucune valeur de clé
-n'est fournie ici : la clé publique (`publishable`, remplaçante de
-l'ancienne clé `anon`) reste dans le fichier d'accès hors dépôt.
+## Le reste du dépôt
 
-## Portée
+`donnees/` et `supabase/` sont les traces d'un premier prototype (une table Supabase et ses
+exports CSV). Ils sont gardés tels quels pour une version future, dynamique, de la page. La page
+actuelle ne les lit pas.
 
-Structure plate (temps 1). La transformation relationnelle (tables
-liées, jointures, vues) est un temps 2, hors périmètre de ce dépôt à ce
-stade.
-
-Ce dépôt ne contient aucune donnée de compte, aucun chemin de compte,
-aucune clé.
+Ce dépôt ne contient aucune donnée de compte, aucun chemin de compte, aucune clé.

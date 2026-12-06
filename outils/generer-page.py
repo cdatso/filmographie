@@ -1,227 +1,443 @@
 #!/usr/bin/env python
 """
-generer-page.py -- BKL-FOR-003 (b)
+generer-page.py -- page statique de la filmographie, depuis le classeur.
 
-Interpreteur declare : Python 3.12.10 (python.exe, sur le PATH).
-Bibliotheque standard uniquement (argparse, base64, html, json, re, sys,
-urllib, pathlib, datetime) -- aucune installation.
+Interpreteur declare : Python 3.12 (python.exe, PATH). Bibliotheque standard
+et openpyxl seuls -- aucune installation.
 
-Lit la table Supabase "filmographie" par l'API REST, en GET seul, avec
-pagination obligatoire (limit/offset, ordre serveur impose : id.asc),
-puis ecrit un index.html autoportant (sans JavaScript, sans ressource
-tierce) a la racine du depot.
+Lit la feuille "Films DB" d'une COPIE du classeur (en-tete en ligne 3), en
+lecture seule, et ecrit un index.html autoportant : tableau HTML lisible sans
+JavaScript, tri et filtres par un script ecrit dans la page, aucune ressource
+externe.
 
-Fail-closed : le script n'annonce que ce qu'il a mesure ; il sort en
-code non nul des qu'un controle echoue, et n'ecrit jamais une page
-partielle.
+Seules onze colonnes sont lues, reperees par leur nom (COLONNES ci-dessous).
+Aucune autre colonne n'est lue.
+
+Fail-closed : le script n'annonce que ce qu'il a compte ; il sort en code non
+nul des qu'un controle echoue (colonne absente, categorie inconnue, comptes
+incoherents) et n'ecrit jamais une page partielle (ecriture dans un fichier
+temporaire, puis remplacement atomique).
+
+Usage :
+  python -B -I generer-page.py --classeur <copie.xlsx> --sortie <index.html>
 """
 
 import argparse
-import base64
 import html
-import json
+import os
 import re
 import sys
-import urllib.error
-import urllib.request
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
-INTERPRETEUR_DECLARE = "Python 3.12.10 (python.exe, PATH)"
+import openpyxl
 
-COLONNES_ATTENDUES = {
-    "realisateur", "titre", "titre_original", "categorie", "muet",
-    "nb", "duree_min", "annee", "annee_source", "genres_sc", "pays",
-}
+FEUILLE = "Films DB"
+LIGNE_ENTETE = 3
 
-TAILLE_PAGE = 500
+# Les onze colonnes lues, par leur nom exact dans la ligne d'en-tete.
+C_TITRE = "TITRES"
+C_ORIGINAL = "titre original"
+C_CATEGORIE = "Cat\u00e9gories"
+C_NOM = "NOM"
+C_REALISATEUR = "r\u00e9alisateur"
+C_MUET = "Muet"
+C_NB = "N/B"
+C_DUREE = "dur\u00e9e (min.)"
+C_ANNEE = "ann\u00e9e"
+C_GENRES = "genres SC"
+C_PAYS = "Pays d'origine"
+COLONNES = (C_TITRE, C_ORIGINAL, C_CATEGORIE, C_NOM, C_REALISATEUR, C_MUET,
+            C_NB, C_DUREE, C_ANNEE, C_GENRES, C_PAYS)
 
-ENTETES_TABLEAU = ("Realisateur", "Titre", "Annee", "Genres", "Pays", "Categorie")
+# Categories (R-4 et R-6).
+SERIE = "S\u00e9rie"
+SERIE_DOC = "S\u00e9rie documentaire"
+MINI_SERIE = "Mini-s\u00e9rie"
+GENERIQUES = {SERIE, SERIE_DOC}
+DETAILS = {"S\u00e9rie (saison)", "S\u00e9rie (\u00e9pisode)",
+           "S\u00e9rie documentaire TV", MINI_SERIE}
+FAMILLE_FILMS = {"Film", "Long-m\u00e9trage d'animation", "T\u00e9l\u00e9film",
+                 "Film DTV (direct-to-video)", "Moyen-m\u00e9trage",
+                 "Th\u00e9\u00e2tre film\u00e9"}
+FAMILLE_DOCS = {"Documentaire", "Documentaire TV", "Documentaire musical"}
+FAMILLE_COURTS = {"Court-m\u00e9trage", "Court-m\u00e9trage documentaire",
+                  "Court-m\u00e9trage d'animation"}
 
-
-def lire_fichier_acces(chemin):
-    texte = Path(chemin).read_text(encoding="utf-8")
-    url = None
-    cle = None
-    for ligne in texte.splitlines():
-        ligne = ligne.strip().strip('"').strip("'")
-        if not ligne:
-            continue
-        if ligne.startswith("http://") or ligne.startswith("https://"):
-            url = ligne.rstrip("/")
-        elif re.match(r"^(sb_publishable_|sb_secret_|eyJ)", ligne):
-            cle = ligne
-    if not url or not cle:
-        print("ERREUR: fichier d'acces illisible (URL ou cle absente)", file=sys.stderr)
-        sys.exit(1)
-    return url, cle
-
-
-def controler_cle(cle):
-    """Refuse toute cle qui ressemble a une cle secrete/service_role."""
-    if cle.startswith("sb_secret_") or "service_role" in cle:
-        print(
-            "ERREUR: la cle fournie ressemble a une cle secrete/service_role"
-            " -- refus (GET seul autorise, jamais service_role)",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    segments = cle.split(".")
-    if len(segments) == 3:
-        try:
-            segment = segments[1] + "=" * (-len(segments[1]) % 4)
-            charge = json.loads(base64.urlsafe_b64decode(segment))
-            if charge.get("role") == "service_role":
-                print(
-                    "ERREUR: le JWT fourni porte le role service_role -- refus",
-                    file=sys.stderr,
-                )
-                sys.exit(1)
-        except Exception:
-            pass  # heuristique seulement ; ne bloque pas si non decodable
+TIRET = "\u2014"
+TIRET_ANNEES = "\u2013"
+# "a" et "an" : articles anglais (decision du 06/12/2026). Le "A" accentue
+# des titres francais est une preposition : apres retrait des accents il
+# devient "a" ; il n'est retire que s'il etait ecrit sans accent.
+ARTICLES = {"le", "la", "les", "un", "une", "the", "a", "an"}
 
 
-def appeler_api(url, cle, params):
-    qs = "&".join(f"{k}={v}" for k, v in params.items())
-    requete = urllib.request.Request(
-        f"{url}/rest/v1/filmographie?{qs}",
-        headers={
-            "apikey": cle,
-            "Authorization": f"Bearer {cle}",
-            "Prefer": "count=exact",
-        },
-    )
+class Arret(Exception):
+    """Controle en echec : code non nul, aucune page ecrite."""
+
+
+# ---------------------------------------------------------------- normalisation
+
+def sans_accents(texte):
+    texte = texte.replace("\u0153", "oe").replace("\u0152", "Oe")
+    texte = texte.replace("\u00e6", "ae").replace("\u00c6", "Ae")
+    decompose = unicodedata.normalize("NFD", texte)
+    return "".join(c for c in decompose if not unicodedata.combining(c))
+
+
+def normaliser(texte):
+    """R-3 : minuscules, accents retires, toute suite de caracteres autres que
+    lettres et chiffres remplacee par une espace."""
+    texte = sans_accents(texte or "").lower()
+    texte = re.sub(r"[^0-9a-z]+", " ", texte)
+    return texte.strip()
+
+
+def mots(texte):
+    n = normaliser(texte)
+    return n.split() if n else []
+
+
+def cle_recherche(texte):
+    """Texte de filtre : minuscules, sans accents (la page applique la meme
+    transformation a la saisie)."""
+    return sans_accents(texte or "").lower()
+
+
+def cle_titre(titre):
+    """R-8 : titre sans l'article initial, accents ignores."""
+    # L'article se lit AVANT le retrait des accents, pour que la preposition
+    # francaise "A" accentuee ne soit pas prise pour l'article anglais "a".
+    t = (titre or "").lower().strip()
+    t = re.sub(r"^l['\u2019]\s*", "", t)
+    m = re.match(r"^(\w+)\s+(.*)$", t)
+    if m and m.group(1) in ARTICLES:
+        t = m.group(2)
+    t = sans_accents(t)
+    return re.sub(r"[^0-9a-z]+", " ", t).strip()
+
+
+def texte(valeur):
+    if valeur is None:
+        return ""
+    return str(valeur).strip()
+
+
+def premiere_annee(valeur):
+    """R-7 : une annee double se trie et se filtre sur sa premiere annee."""
+    if valeur is None:
+        return None
+    if isinstance(valeur, int):
+        return valeur
+    m = re.search(r"\d{4}", str(valeur))
+    return int(m.group(0)) if m else None
+
+
+# ---------------------------------------------------------------- lecture
+
+def lire_classeur(chemin):
+    classeur = openpyxl.load_workbook(chemin, read_only=True, data_only=True)
     try:
-        with urllib.request.urlopen(requete, timeout=30) as reponse:
-            corps = reponse.read()
-            content_range = reponse.headers.get("Content-Range", "")
-            return json.loads(corps), content_range
-    except urllib.error.URLError as exc:
-        print(f"ERREUR: appel API echoue: {exc}", file=sys.stderr)
-        sys.exit(1)
+        if FEUILLE not in classeur.sheetnames:
+            raise Arret(f"feuille absente : {FEUILLE!r}")
+        feuille = classeur[FEUILLE]
+        lignes = feuille.iter_rows(values_only=True)
+        entete = None
+        for numero, valeurs in enumerate(lignes, start=1):
+            if numero == LIGNE_ENTETE:
+                entete = [texte(v) for v in valeurs]
+                break
+        if entete is None:
+            raise Arret("ligne d'en-tete introuvable")
+        index = {}
+        for nom in COLONNES:
+            if nom not in entete:
+                raise Arret(f"colonne attendue absente : {nom!r}")
+            index[nom] = entete.index(nom)
+        enregistrements = []
+        for numero, valeurs in enumerate(lignes, start=LIGNE_ENTETE + 1):
+            valeurs = list(valeurs)
+            def lire(nom):
+                i = index[nom]
+                return valeurs[i] if i < len(valeurs) else None
+            titre = texte(lire(C_TITRE))
+            if not titre:
+                continue
+            duree = lire(C_DUREE)
+            enregistrements.append({
+                "ligne": numero,
+                "titre": titre,
+                "original": texte(lire(C_ORIGINAL)),
+                "categorie": texte(lire(C_CATEGORIE)),
+                "nom": texte(lire(C_NOM)),
+                "realisateur": texte(lire(C_REALISATEUR)),
+                "muet": texte(lire(C_MUET)).upper() == "Y",
+                "nb": texte(lire(C_NB)).upper() == "Y",
+                "duree": texte(duree),
+                "annee": texte(lire(C_ANNEE)),
+                "annee1": premiere_annee(lire(C_ANNEE)),
+                "genres": texte(lire(C_GENRES)),
+                "pays": texte(lire(C_PAYS)),
+            })
+    finally:
+        classeur.close()
+    if not enregistrements:
+        raise Arret("aucune ligne de donnees")
+    return enregistrements
 
 
-def recuperer_toutes_les_lignes(url, cle, taille_page):
-    lignes = []
-    ids_vus = set()
-    offset = 0
-    nb_pages = 0
-    total_annonce = None
-    while True:
-        params = {
-            "select": "*",
-            "order": "id.asc",
-            "limit": taille_page,
-            "offset": offset,
-        }
-        page, content_range = appeler_api(url, cle, params)
-        nb_pages += 1
-        if content_range and "/" in content_range:
-            queue = content_range.rsplit("/", 1)[1]
-            if queue != "*":
-                total_annonce = int(queue)
-        for ligne in page:
-            if ligne["id"] in ids_vus:
-                print(
-                    f"ERREUR: id {ligne['id']} deja vu -- pagination "
-                    "incoherente (ordre serveur absent ou instable)",
-                    file=sys.stderr,
-                )
-                sys.exit(1)
-            ids_vus.add(ligne["id"])
-        lignes.extend(page)
-        if len(page) < taille_page:
+# ---------------------------------------------------------------- R-3 doublons
+
+def retirer_doublons(enregistrements):
+    vus = {}
+    gardes, retires = [], []
+    for e in enregistrements:
+        if e["categorie"] in GENERIQUES or e["categorie"] in DETAILS:
+            gardes.append(e)
+            continue
+        cle = (normaliser(e["titre"]), e["annee"], normaliser(e["realisateur"]),
+               e["categorie"])
+        if cle in vus:
+            retires.append((e, vus[cle]))
+        else:
+            vus[cle] = e
+            gardes.append(e)
+    return gardes, retires
+
+
+# ---------------------------------------------------------------- R-4 series
+
+def prefixe_commun(a, b):
+    n = 0
+    for x, y in zip(a, b):
+        if x != y:
             break
-        offset += taille_page
-    if total_annonce is None:
-        print(
-            "ERREUR: le serveur n'a jamais renvoye de total (Content-Range) "
-            "-- total inconnu, page NON ecrite",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    if len(lignes) != total_annonce:
-        print(
-            f"ERREUR: {len(lignes)} lignes recuperees mais total annonce "
-            f"{total_annonce} -- page NON ecrite (troncature suspectee)",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    return lignes, nb_pages, total_annonce
+        n += 1
+    return n
 
 
-def controler_colonnes(lignes):
-    if not lignes:
-        print("ERREUR: table vide -- rien a generer", file=sys.stderr)
-        sys.exit(1)
-    colonnes = set(lignes[0].keys())
-    manquantes = COLONNES_ATTENDUES - colonnes
-    if manquantes:
-        print(
-            f"ERREUR: colonnes attendues absentes de l'API: {sorted(manquantes)}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
+def titre_de_groupe(premiere, k):
+    """Plus long debut commun en mots entiers : mots affiches tels qu'ecrits
+    dans la premiere ligne du groupe, ponctuation finale retiree."""
+    jetons = premiere["titre"].split()
+    pris, compte = [], 0
+    for jeton in jetons:
+        if compte >= k:
+            break
+        pris.append(jeton)
+        compte += len(mots(jeton))
+    resultat = " ".join(pris)
+    return re.sub(r"[\s\W_]+$", "", resultat) or premiere["titre"]
 
 
-def cle_tri(ligne):
-    realisateur = ligne.get("realisateur") or ""
-    sans_realisateur = realisateur == ""
-    annee = ligne.get("annee")
-    annee_tri = annee if annee is not None else 999999
-    titre = ligne.get("titre") or ""
-    return (sans_realisateur, realisateur, annee_tri, titre)
+def regrouper_series(enregistrements):
+    generiques = [e for e in enregistrements if e["categorie"] in GENERIQUES]
+    details = [e for e in enregistrements if e["categorie"] in DETAILS]
+    autres = [e for e in enregistrements
+              if e["categorie"] not in GENERIQUES and e["categorie"] not in DETAILS]
+    rattaches = {id(g): [] for g in generiques}
+    mots_generiques = [(g, mots(g["titre"])) for g in generiques]
+    non_rattaches = []
+    for d in details:
+        md = mots(d["titre"])
+        meilleur, meilleur_n = None, 0
+        for g, mg in mots_generiques:
+            n = prefixe_commun(md, mg)
+            if n > meilleur_n and (n == len(mg) or n >= 3):
+                meilleur, meilleur_n = g, n
+        if meilleur is None:
+            non_rattaches.append(d)
+        else:
+            rattaches[id(meilleur)].append(d)
+    series = []
+    for g in generiques:
+        series.append({"titre": g["titre"], "base": g, "lignes": rattaches[id(g)],
+                       "categorie": g["categorie"], "groupe": False})
+    groupes = {}
+    ordre = []
+    for d in non_rattaches:
+        cle = tuple(mots(d["titre"])[:2])
+        if cle not in groupes:
+            groupes[cle] = []
+            ordre.append(cle)
+        groupes[cle].append(d)
+    for cle in ordre:
+        membres = groupes[cle]
+        listes = [mots(m["titre"]) for m in membres]
+        k = len(listes[0])
+        for autre in listes[1:]:
+            k = min(k, prefixe_commun(listes[0], autre))
+        categorie = MINI_SERIE if any(m["categorie"] == MINI_SERIE for m in membres) else SERIE
+        series.append({"titre": titre_de_groupe(membres[0], k), "base": None,
+                       "lignes": membres, "categorie": categorie, "groupe": True})
+    nb_rattachees = sum(len(s["lignes"]) for s in series if not s["groupe"])
+    return autres, series, nb_rattachees, non_rattaches
 
 
-def valeur_annee_affichee(ligne):
-    if ligne.get("annee") is not None:
-        return str(ligne["annee"])
-    if ligne.get("annee_source"):
-        return str(ligne["annee_source"])
-    return ""
+# ---------------------------------------------------------------- R-5
+
+MOTIFS_SAISON = (
+    re.compile(r"saison\s*(\d+)"),
+    re.compile(r"(\d+)\s*(?:ere|re|eme|e)\s+saison"),
+    re.compile(r"(?<![a-z0-9])s\.?\s?(\d+)(?![0-9])"),
+)
+MOTIF_N_SAISONS = re.compile(r"(\d+)\s+saisons\b")
+MOTIF_N_EPISODES = re.compile(r"(\d+)\s+episodes\b")
+MOTIF_N_EP = re.compile(r"\((\d+)\s*ep\.?\)")
 
 
-def construire_corps_tableau(lignes_triees):
-    corps = []
-    rupture_ecrite = False
-    nb_lignes_donnees = 0
-    for ligne in lignes_triees:
-        sans_realisateur = not ligne.get("realisateur")
-        if sans_realisateur and not rupture_ecrite:
-            corps.append(
-                '<tr class="rupture"><td colspan="6">'
-                "Films sans réalisateur renseigné</td></tr>"
-            )
-            rupture_ecrite = True
+def bas(titre):
+    return sans_accents(titre).lower()
 
-        realisateur = html.escape(ligne.get("realisateur") or "")
-        titre = html.escape(ligne.get("titre") or "")
-        annee = html.escape(valeur_annee_affichee(ligne))
-        genres = html.escape(ligne.get("genres_sc") or "")
-        pays = html.escape(ligne.get("pays") or "")
-        categorie = html.escape(ligne.get("categorie") or "")
 
-        marques = []
-        if ligne.get("muet"):
-            marques.append("muet")
-        if ligne.get("nb"):
-            marques.append("nb")
-        marques_html = ""
-        if marques:
-            marques_html = f' <span class="marque">({html.escape(" / ".join(marques))})</span>'
+def numero_saison(titre):
+    t = bas(titre)
+    for motif in MOTIFS_SAISON:
+        m = motif.search(t)
+        if m:
+            return int(m.group(1))
+    return None
 
-        corps.append(
-            "<tr>"
-            f"<td>{realisateur}</td>"
-            f"<td>{titre}</td>"
-            f"<td>{annee}</td>"
-            f"<td>{genres}</td>"
-            f"<td>{pays}</td>"
-            f"<td>{categorie}{marques_html}</td>"
-            "</tr>"
-        )
-        nb_lignes_donnees += 1
-    return "\n      ".join(corps), nb_lignes_donnees
+
+def episodes_ligne(titre):
+    t = bas(titre)
+    m = MOTIF_N_EPISODES.search(t) or MOTIF_N_EP.search(t)
+    return int(m.group(1)) if m else None
+
+
+def decrire_serie(s):
+    base = s["base"]
+    lignes = s["lignes"]
+    titre_gen = s["titre"]
+    t = bas(titre_gen)
+    saisons = None
+    m = MOTIF_N_SAISONS.search(t)
+    numeros = {}
+    for ligne in lignes:
+        n = numero_saison(ligne["titre"])
+        if n is not None and n not in numeros:
+            numeros[n] = ligne
+    if m:
+        saisons = int(m.group(1))
+    elif numeros:
+        saisons = len(numeros)
+    episodes = None
+    m = MOTIF_N_EPISODES.search(t)
+    if m:
+        episodes = int(m.group(1))
+    elif numeros:
+        valeurs = [episodes_ligne(l["titre"]) for l in numeros.values()]
+        if all(v is not None for v in valeurs):
+            episodes = sum(valeurs)
+    toutes = ([base] if base else []) + lignes
+    annees = [e["annee1"] for e in toutes if e["annee1"] is not None]
+    if annees:
+        a, b = min(annees), max(annees)
+        annee = str(a) if a == b else f"{a}{TIRET_ANNEES}{b}"
+        annee1 = a
+    else:
+        annee, annee1 = "", None
+
+    def champ(nom):
+        if base and base[nom]:
+            return base[nom]
+        valeurs = {l[nom] for l in lignes}
+        if len(valeurs) == 1:
+            return valeurs.pop()
+        return ""
+
+    premiere = base if base else lignes[0]
+    return {
+        "titre": titre_gen,
+        "original": "",
+        "saisons": saisons,
+        "episodes": episodes,
+        "categorie": s["categorie"],
+        "nom": champ("nom"),
+        "realisateur": champ("realisateur"),
+        "muet": premiere["muet"],
+        "nb": premiere["nb"],
+        "duree": "",
+        "annee": annee,
+        "annee1": annee1,
+        "genres": champ("genres"),
+        "pays": champ("pays"),
+        "serie": True,
+        "nb_lignes": len(lignes),
+    }
+
+
+# ---------------------------------------------------------------- R-6
+
+def famille(categorie, serie):
+    if serie:
+        return "S"
+    if categorie in FAMILLE_FILMS:
+        return "F"
+    if categorie in FAMILLE_DOCS:
+        return "D"
+    if categorie in FAMILLE_COURTS:
+        return "C"
+    raise Arret(f"cat\u00e9gorie inconnue : {categorie!r}")
+
+
+# ---------------------------------------------------------------- page
+
+def cle_defaut(e):
+    nom = normaliser(e["nom"])
+    return (nom == "", nom, e["annee1"] is None, e["annee1"] or 0, cle_titre(e["titre"]))
+
+
+def cellule(valeur):
+    return html.escape(valeur) if valeur else TIRET
+
+
+def ligne_html(e, i):
+    titre = html.escape(e["titre"])
+    if e.get("serie"):
+        infos = []
+        if e["saisons"]:
+            infos.append(f"{e['saisons']} saison" + ("s" if e["saisons"] > 1 else ""))
+        if e["episodes"]:
+            infos.append(f"{e['episodes']} \u00e9pisode" + ("s" if e["episodes"] > 1 else ""))
+        if infos:
+            titre += f'<br><span class="info">{html.escape(", ".join(infos))}</span>'
+    elif e["original"] and normaliser(e["original"]) != normaliser(e["titre"]):
+        titre += f'<br><i class="orig">{html.escape(e["original"])}</i>'
+    marques = []
+    if e["muet"]:
+        marques.append("muet")
+    if e["nb"]:
+        marques.append("nb")
+    categorie = html.escape(e["categorie"])
+    if marques:
+        categorie += f' <span class="marque">({" / ".join(marques)})</span>'
+    duree = TIRET if e.get("serie") else cellule(e["duree"])
+    recherche_titre = cle_recherche(e["titre"] + " " + e["original"])
+    attributs = (
+        f' data-i="{i}"'
+        f' data-sn="{html.escape(normaliser(e["nom"]))}"'
+        f' data-st="{html.escape(cle_titre(e["titre"]))}"'
+        f' data-sc="{html.escape(normaliser(e["categorie"]))}"'
+        f' data-y="{e["annee1"] if e["annee1"] is not None else ""}"'
+        f' data-c="{html.escape(e["categorie"])}"'
+        f' data-r="{html.escape(cle_recherche(e["realisateur"]))}"'
+        f' data-t="{html.escape(recherche_titre)}"'
+        f' data-g="{html.escape(cle_recherche(e["genres"]))}"'
+        f' data-p="{html.escape(cle_recherche(e["pays"]))}"'
+    )
+    return (
+        f"<tr{attributs}>"
+        f"<td>{cellule(e['realisateur'])}</td>"
+        f"<td>{titre}</td>"
+        f"<td>{cellule(e['annee'])}</td>"
+        f"<td>{duree}</td>"
+        f"<td>{cellule(e['genres'])}</td>"
+        f"<td>{cellule(e['pays'])}</td>"
+        f"<td>{categorie}</td>"
+        "</tr>"
+    )
 
 
 CSS = """
@@ -234,7 +450,7 @@ body {
   color: #1a1a1a;
   padding: 2rem 1.5rem 3rem;
 }
-header { max-width: 64rem; margin: 0 auto 1.5rem; }
+header { max-width: 72rem; margin: 0 auto 1.5rem; }
 .mark {
   font-size: 0.78rem;
   letter-spacing: 0.32em;
@@ -244,13 +460,22 @@ header { max-width: 64rem; margin: 0 auto 1.5rem; }
 }
 .mark a { color: inherit; }
 h1 { font-size: clamp(1.7rem, 4vw, 2.4rem); font-weight: 400; margin: 0; }
-main { max-width: 64rem; margin: 0 auto; }
+.stats { margin: 0.8rem 0 0; font-size: 1rem; }
+main { max-width: 72rem; margin: 0 auto; }
+.outils {
+  display: flex; flex-wrap: wrap; gap: 0.6rem 1.2rem; align-items: center;
+  margin: 0 0 0.8rem; font-family: system-ui, sans-serif; font-size: 0.85rem;
+}
+.outils button {
+  font: inherit; padding: 0.3rem 0.8rem; border: 1px solid #b8993f;
+  background: transparent; color: inherit; border-radius: 2px; cursor: pointer;
+}
 .table-wrap {
   overflow-x: auto;
   border: 1px solid #b8993f;
   border-radius: 2px;
 }
-table { border-collapse: collapse; width: 100%; min-width: 46rem; }
+table { border-collapse: collapse; width: 100%; min-width: 56rem; }
 caption {
   text-align: left;
   caption-side: top;
@@ -261,21 +486,30 @@ caption {
 }
 th, td { padding: 0.55rem 0.9rem; text-align: left; vertical-align: top; }
 thead th {
-  border-bottom: 1px solid #b8993f;
   font-weight: 700;
   font-size: 0.85rem;
   letter-spacing: 0.02em;
 }
-tbody tr + tr { border-top: 1px solid #e4ddcb; }
-tr.rupture td {
-  font-style: italic;
-  color: #555555;
-  border-top: 2px solid #b8993f;
-  padding-top: 0.8rem;
+thead tr.filtres th { border-bottom: 1px solid #b8993f; font-weight: 400; padding-top: 0; }
+thead button.tri {
+  font: inherit; font-weight: 700; padding: 0; border: 0; background: none;
+  color: inherit; cursor: pointer; text-align: left;
 }
-.marque { color: #555555; font-size: 0.85rem; }
+thead button.tri::after { content: " \\2195"; color: #b8993f; }
+th[aria-sort="ascending"] button.tri::after { content: " \\2191"; }
+th[aria-sort="descending"] button.tri::after { content: " \\2193"; }
+.filtres input, .filtres select {
+  width: 100%; min-width: 4rem; font: inherit; font-size: 0.8rem;
+  padding: 0.2rem 0.3rem; border: 1px solid #c9bb8f; border-radius: 2px;
+  background: transparent; color: inherit;
+}
+.filtres .annees { display: flex; gap: 0.2rem; }
+.filtres .annees input { min-width: 3.4rem; }
+tbody tr + tr { border-top: 1px solid #e4ddcb; }
+.marque, .info { color: #555555; font-size: 0.85rem; }
+.orig { color: #555555; }
 footer {
-  max-width: 64rem;
+  max-width: 72rem;
   margin: 2rem auto 0;
   font-family: system-ui, sans-serif;
   font-size: 0.75rem;
@@ -287,113 +521,254 @@ footer a { color: inherit; }
   .mark { color: #b8993f; }
   caption { color: #b5b0a6; }
   tbody tr + tr { border-top: 1px solid #2a2a20; }
-  tr.rupture td { color: #b5b0a6; }
-  .marque { color: #b5b0a6; }
+  .marque, .info, .orig { color: #b5b0a6; }
+  .filtres input, .filtres select { border-color: #5a5236; }
+  .filtres select option { background: #14140f; }
   footer { color: #b5b0a6; }
 }
 """.strip()
 
+SCRIPT = r"""
+(function () {
+  var corps = document.querySelector("tbody");
+  var lignes = Array.prototype.slice.call(corps.rows);
+  var total = lignes.length;
+  var compteur = document.getElementById("compteur");
+  var entetes = document.querySelectorAll("th[data-tri]");
+  var etat = { col: "r", sens: 1 };
 
-def construire_page(lignes, horodatage):
-    lignes_triees = sorted(lignes, key=cle_tri)
-    n = len(lignes_triees)
-    corps_tableau, nb_lignes_donnees = construire_corps_tableau(lignes_triees)
-    cartouche = html.escape(
-        f"généré le {horodatage} depuis la table filmographie "
-        f"— {n} entrées"
-    )
-    entetes_html = "\n      ".join(
-        f'<th scope="col">{e}</th>' for e in ENTETES_TABLEAU
-    )
-    page_html = f"""<!doctype html>
+  function norm(s) {
+    return s.replace(/\u0153/g, "oe").replace(/\u0152/g, "Oe")
+      .replace(/\u00e6/g, "ae").replace(/\u00c6/g, "Ae")
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  }
+  function num(v) { return v === "" ? null : parseInt(v, 10); }
+  function cles(tr, col) {
+    var d = tr.dataset;
+    if (col === "r") { return [d.sn, num(d.y), d.st]; }
+    if (col === "t") { return [d.st]; }
+    if (col === "a") { return [num(d.y)]; }
+    return [d.sc];
+  }
+  function comparer(a, b, sens) {
+    for (var i = 0; i < a.length; i++) {
+      var x = a[i], y = b[i];
+      var vx = (x === "" || x === null), vy = (y === "" || y === null);
+      if (vx && vy) { continue; }
+      if (vx) { return 1; }
+      if (vy) { return -1; }
+      if (x < y) { return -sens; }
+      if (x > y) { return sens; }
+    }
+    return 0;
+  }
+  function trier() {
+    var col = etat.col, sens = etat.sens;
+    lignes.sort(function (a, b) {
+      var c = comparer(cles(a, col), cles(b, col), sens);
+      return c !== 0 ? c : parseInt(a.dataset.i, 10) - parseInt(b.dataset.i, 10);
+    });
+    var f = document.createDocumentFragment();
+    lignes.forEach(function (tr) { f.appendChild(tr); });
+    corps.appendChild(f);
+    entetes.forEach(function (th) {
+      if (th.dataset.tri === col) {
+        th.setAttribute("aria-sort", sens === 1 ? "ascending" : "descending");
+      } else {
+        th.setAttribute("aria-sort", "none");
+      }
+    });
+  }
+  entetes.forEach(function (th) {
+    th.querySelector("button").addEventListener("click", function () {
+      if (etat.col === th.dataset.tri) { etat.sens = -etat.sens; }
+      else { etat.col = th.dataset.tri; etat.sens = 1; }
+      trier();
+    });
+  });
+
+  var champs = {
+    r: document.getElementById("f-r"), t: document.getElementById("f-t"),
+    g: document.getElementById("f-g"), p: document.getElementById("f-p")
+  };
+  var choixCat = document.getElementById("f-c");
+  var de = document.getElementById("f-de"), a = document.getElementById("f-a");
+  function filtrer() {
+    var textes = {};
+    Object.keys(champs).forEach(function (k) { textes[k] = norm(champs[k].value); });
+    var cat = choixCat.value;
+    var min = de.value.trim() === "" ? null : parseInt(de.value, 10);
+    var max = a.value.trim() === "" ? null : parseInt(a.value, 10);
+    var vus = 0;
+    lignes.forEach(function (tr) {
+      var d = tr.dataset, ok = true;
+      Object.keys(textes).forEach(function (k) {
+        if (ok && textes[k] !== "" && d[k].indexOf(textes[k]) === -1) { ok = false; }
+      });
+      if (ok && cat !== "" && d.c !== cat) { ok = false; }
+      var y = num(d.y);
+      if (ok && min !== null && !isNaN(min) && (y === null || y < min)) { ok = false; }
+      if (ok && max !== null && !isNaN(max) && (y === null || y > max)) { ok = false; }
+      tr.hidden = !ok;
+      if (ok) { vus++; }
+    });
+    compteur.textContent = vus + " entr\u00e9es affich\u00e9es sur " + total;
+  }
+  Object.keys(champs).forEach(function (k) { champs[k].addEventListener("input", filtrer); });
+  choixCat.addEventListener("change", filtrer);
+  de.addEventListener("input", filtrer);
+  a.addEventListener("input", filtrer);
+  document.getElementById("effacer").addEventListener("click", function () {
+    Object.keys(champs).forEach(function (k) { champs[k].value = ""; });
+    choixCat.value = ""; de.value = ""; a.value = "";
+    filtrer();
+  });
+  document.querySelector(".outils").hidden = false;
+  document.querySelector("tr.filtres").hidden = false;
+  filtrer();
+})();
+""".strip()
+
+
+def construire_page(entrees, comptes, horodatage):
+    n = len(entrees)
+    corps = "\n".join(ligne_html(e, i) for i, e in enumerate(entrees))
+    f, d, c, s = comptes["F"], comptes["D"], comptes["C"], comptes["S"]
+    stats = (f"{n} entr\u00e9es, dont {f} films, {d} documentaires, "
+             f"{c} courts-m\u00e9trages, {s} s\u00e9ries")
+    legende = f"g\u00e9n\u00e9r\u00e9 le {horodatage} depuis le classeur {TIRET} {n} entr\u00e9es"
+    categories = sorted({e["categorie"] for e in entrees}, key=normaliser)
+    options = "".join(f'<option value="{html.escape(x)}">{html.escape(x)}</option>'
+                      for x in categories)
+    page = f"""<!doctype html>
 <html lang="fr">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Filmographie</title>
-  <style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Filmographie</title>
+<style>
 {CSS}
-  </style>
+</style>
 </head>
 <body>
-  <header>
-    <p class="mark"><a href="https://www.cdatso.be/">&larr; Christo Datso</a></p>
-    <h1>Filmographie</h1>
-  </header>
-  <main>
-    <div class="table-wrap">
-      <table>
-        <caption>{cartouche}</caption>
-        <thead>
-          <tr>
-      {entetes_html}
-          </tr>
-        </thead>
-        <tbody>
-      {corps_tableau}
-        </tbody>
-      </table>
-    </div>
-  </main>
-  <footer>
-    <p><a href="/">cdatso.be</a> — prototype d'apprentissage, BKL-FOR-003</p>
-  </footer>
+<header>
+<p class="mark"><a href="https://www.cdatso.be/">&larr; Christo Datso</a></p>
+<h1>Filmographie</h1>
+<p class="stats" id="stats">{html.escape(stats)}</p>
+</header>
+<main>
+<div class="outils" hidden>
+<span id="compteur" aria-live="polite"></span>
+<button type="button" id="effacer">Effacer les filtres</button>
+</div>
+<div class="table-wrap">
+<table>
+<caption>{html.escape(legende)}</caption>
+<thead>
+<tr>
+<th scope="col" data-tri="r" aria-sort="ascending"><button type="button" class="tri">R\u00e9alisateur</button></th>
+<th scope="col" data-tri="t" aria-sort="none"><button type="button" class="tri">Titre</button></th>
+<th scope="col" data-tri="a" aria-sort="none"><button type="button" class="tri">Ann\u00e9e</button></th>
+<th scope="col">Dur\u00e9e (min.)</th>
+<th scope="col">Genres</th>
+<th scope="col">Pays</th>
+<th scope="col" data-tri="c" aria-sort="none"><button type="button" class="tri">Cat\u00e9gorie</button></th>
+</tr>
+<tr class="filtres" hidden>
+<th><input id="f-r" type="search" aria-label="Filtrer par r\u00e9alisateur"></th>
+<th><input id="f-t" type="search" aria-label="Filtrer par titre"></th>
+<th><span class="annees"><input id="f-de" type="number" placeholder="de" aria-label="Ann\u00e9e minimale"><input id="f-a" type="number" placeholder="\u00e0" aria-label="Ann\u00e9e maximale"></span></th>
+<th></th>
+<th><input id="f-g" type="search" aria-label="Filtrer par genres"></th>
+<th><input id="f-p" type="search" aria-label="Filtrer par pays"></th>
+<th><select id="f-c" aria-label="Filtrer par cat\u00e9gorie"><option value="">Toutes</option>{options}</select></th>
+</tr>
+</thead>
+<tbody>
+{corps}
+</tbody>
+</table>
+</div>
+</main>
+<footer>
+<p><a href="/">cdatso.be</a></p>
+</footer>
+<script>
+{SCRIPT}
+</script>
 </body>
 </html>
 """
-    return page_html, nb_lignes_donnees
+    return page
 
 
-def analyser_arguments():
-    parseur = argparse.ArgumentParser(description="Genere index.html depuis la table Supabase filmographie (lecture seule).")
-    parseur.add_argument("--url", help="URL du projet Supabase (https://xxx.supabase.co)")
-    parseur.add_argument("--cle", help="Cle publique (publishable / anon) du projet")
-    parseur.add_argument("--acces", help="Chemin d'un fichier hors depot contenant l'URL et la cle (une par ligne)")
-    parseur.add_argument("--sortie", help="Chemin du index.html a ecrire (defaut : racine du depot)")
-    parseur.add_argument("--taille-page", type=int, default=TAILLE_PAGE, help="Taille de page pour la pagination (defaut 500)")
-    args = parseur.parse_args()
-    if args.acces:
-        args.url, args.cle = lire_fichier_acces(args.acces)
-    if not args.url or not args.cle:
-        parseur.error("fournir soit --acces <fichier>, soit --url et --cle")
-    return args
+# ---------------------------------------------------------------- principal
+
+def generer(classeur, sortie):
+    enregistrements = lire_classeur(classeur)
+    lus = len(enregistrements)
+    gardes, doublons = retirer_doublons(enregistrements)
+    autres, series, nb_rattachees, non_rattaches = regrouper_series(gardes)
+
+    entrees = []
+    for e in autres:
+        e = dict(e)
+        e["serie"] = False
+        entrees.append(e)
+    for s in series:
+        entrees.append(decrire_serie(s))
+    entrees.sort(key=cle_defaut)
+
+    comptes = {"F": 0, "D": 0, "C": 0, "S": 0}
+    for e in entrees:
+        comptes[famille(e["categorie"], e.get("serie", False))] += 1
+    n = len(entrees)
+    if sum(comptes.values()) != n:
+        raise Arret("F + D + C + S differe de N")
+    nb_details = sum(1 for e in gardes if e["categorie"] in DETAILS)
+    if nb_rattachees + len(non_rattaches) != nb_details:
+        raise Arret("lignes de detail mal comptees")
+    if len(autres) + len(series) != n:
+        raise Arret("entrees mal comptees")
+
+    horodatage = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    page = construire_page(entrees, comptes, horodatage)
+    nb_tr = page.count("<tr data-i=")
+    if nb_tr != n:
+        raise Arret(f"{nb_tr} lignes de corps pour N = {n}")
+
+    sortie = Path(sortie)
+    temporaire = sortie.with_name(sortie.name + ".tmp")
+    temporaire.write_bytes(page.encode("utf-8"))
+    os.replace(temporaire, sortie)
+
+    print("=== rapport generer-page.py (fail-closed) ===")
+    print(f"lignes de donnees lues : {lus}")
+    print(f"doublons stricts retires : {len(doublons)}")
+    for e, premiere in doublons:
+        print(f"  ligne {e['ligne']} (doublon de la ligne {premiere['ligne']})")
+    print(f"lignes de detail de series : {nb_details}, rattachees : {nb_rattachees}, "
+          f"non rattachees : {len(non_rattaches)}")
+    print(f"entrees de series : {len(series)} (lignes generiques "
+          f"{sum(1 for s in series if not s['groupe'])}, groupes "
+          f"{sum(1 for s in series if s['groupe'])})")
+    print(f"N = {n} ; F = {comptes['F']} ; D = {comptes['D']} ; "
+          f"C = {comptes['C']} ; S = {comptes['S']}")
+    print(f"lignes de corps ecrites : {nb_tr}")
+    print(f"horodatage de la legende : {horodatage}")
+    print(f"fichier ecrit : {sortie} ({sortie.stat().st_size} octets)")
 
 
 def main():
-    args = analyser_arguments()
-    controler_cle(args.cle)
-
-    lignes, nb_pages, total = recuperer_toutes_les_lignes(args.url, args.cle, args.taille_page)
-    controler_colonnes(lignes)
-
-    horodatage = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    page_html, nb_lignes_donnees = construire_page(lignes, horodatage)
-
-    if nb_lignes_donnees != total:
-        print(
-            f"ERREUR: {nb_lignes_donnees} lignes ecrites dans la page mais "
-            f"total mesure {total} -- page NON ecrite",
-            file=sys.stderr,
-        )
+    parseur = argparse.ArgumentParser(description="Genere index.html depuis une copie du classeur.")
+    parseur.add_argument("--classeur", required=True, help="copie du classeur (.xlsx)")
+    parseur.add_argument("--sortie", required=True, help="index.html a ecrire")
+    args = parseur.parse_args()
+    try:
+        generer(args.classeur, args.sortie)
+    except Arret as exc:
+        print(f"ERREUR: {exc} -- page NON ecrite", file=sys.stderr)
         sys.exit(1)
-
-    racine_depot = Path(__file__).resolve().parent.parent
-    sortie = Path(args.sortie) if args.sortie else racine_depot / "index.html"
-    sortie.write_text(page_html, encoding="utf-8", newline="\n")
-
-    taille_octets = sortie.stat().st_size
-
-    print("=== rapport generer-page.py (fail-closed) ===")
-    print(f"interpreteur declare : {INTERPRETEUR_DECLARE}")
-    print(f"url appelee (sans cle) : {args.url}/rest/v1/filmographie?select=*&order=id.asc&limit={args.taille_page}&offset=...")
-    print(f"pages recuperees : {nb_pages}")
-    print(f"total annonce par le serveur (Content-Range) : {total}")
-    print(f"lignes recuperees et confrontees au total : {len(lignes)}")
-    print("colonnes attendues (11) presentes : oui")
-    print(f"lignes de corps ecrites dans la page (comptees a la construction) : {nb_lignes_donnees}")
-    print(f"horodatage du cartouche : {horodatage}")
-    print(f"fichier ecrit : {sortie}")
-    print(f"taille du fichier ecrit (octets) : {taille_octets}")
 
 
 if __name__ == "__main__":
