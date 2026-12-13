@@ -612,7 +612,7 @@ SCRIPT = r"""
       tr.hidden = !ok;
       if (ok) { vus++; }
     });
-    compteur.textContent = vus + " entr\u00e9es affich\u00e9es sur " + total;
+    compteur.textContent = vus + (vus < 2 ? " entr\u00e9e affich\u00e9e sur " : " entr\u00e9es affich\u00e9es sur ") + total;
   }
   Object.keys(champs).forEach(function (k) { champs[k].addEventListener("input", filtrer); });
   choixCat.addEventListener("change", filtrer);
