@@ -10,7 +10,7 @@ Code 0 seulement si TOUT passe ; code 1 sinon, chaque echec nomme.
 (a) fuite : aucune valeur distincte de six caracteres ou plus des colonnes
     surveillees de la feuille "Films DB" (designees par l'empreinte SHA-256
     de leur nom d'en-tete : aucun nom n'est ecrit ici ; une colonne surveillee
-    absente est une erreur), absente des onze colonnes publiees, n'apparait
+    absente est une erreur), absente des colonnes publiees, n'apparait
     dans la page ; aucun nom de colonne non publiee (lus a l'execution dans la
     ligne d'en-tete) n'y apparait non plus. Une valeur ou un nom deja present,
     meme en partie, dans une colonne publiee n'est pas surveille : il est
@@ -24,7 +24,8 @@ Code 0 seulement si TOUT passe ; code 1 sinon, chaque echec nomme.
     non relue) n'est affichee sur aucune ligne de la page qui lui correspond
     (meme titre, meme annee) ;
 (f) series documentaires : le detail repliable compte autant d'elements que
-    le nombre d'episodes affiche.
+    le nombre d'episodes affiche ; seule exception, un detail qui reprend
+    exactement la liste de chapitres d'une cellule "episode" marquee (detail).
 
 Usage :
   python -B -I verifier-page.py --classeur <copie.xlsx> --page <index.html>
@@ -40,7 +41,7 @@ from pathlib import Path
 import openpyxl
 
 FEUILLE = "Films DB"
-LIGNE_ENTETE = 3
+LIGNES_ENTETE_MAX = 5
 # Colonnes surveillees, designees par leur NOM en ligne d'en-tete -- mais ce fichier est public :
 # chaque nom y figure par son empreinte SHA-256 (UTF-8), jamais en clair. A l'execution, la colonne
 # est celle dont le nom a cette empreinte ; une empreinte sans colonne, ou deux colonnes pour une
@@ -60,12 +61,13 @@ C_GENRES = "genres SC"
 LONGUEUR_MIN = 6
 URL_ADMISE = "https://www.cdatso.be/"
 
-# Les onze colonnes publiees (memes noms que le generateur).
+# Les colonnes publiees (memes noms que le generateur).
 COLONNES_PUBLIEES = (
     "TITRES", "titre original", "Cat\u00e9gories", "NOM", "r\u00e9alisateur",
     "Muet", "N/B", "dur\u00e9e (min.)", "ann\u00e9e", "genres SC",
-    "Pays d'origine",
+    "Pays d'origine", "saison", "\u00e9pisode", "nbre de DVDs",
 )
+RE_CHAPITRES = re.compile(r"\(d[\u00e9e]tail\)\s*:?\s*", re.I)
 
 # Motifs interdits en (d), composes a l'execution pour que leur forme
 # litterale n'apparaisse pas elle-meme dans les fichiers publies.
@@ -87,12 +89,15 @@ def lire_classeur(chemin):
     classeur = openpyxl.load_workbook(chemin, read_only=True, data_only=True)
     try:
         feuille = classeur[FEUILLE]
-        lignes = feuille.iter_rows(values_only=True)
-        entete = None
-        for numero, valeurs in enumerate(lignes, start=1):
-            if numero == LIGNE_ENTETE:
-                entete = [texte(v) for v in valeurs]
+        entete, ligne_entete = None, 0
+        premieres = feuille.iter_rows(max_row=LIGNES_ENTETE_MAX, values_only=True)
+        for numero, valeurs in enumerate(premieres, start=1):
+            noms = [texte(v) for v in valeurs]
+            if "TITRES" in noms:
+                entete, ligne_entete = noms, numero
                 break
+        if entete is None:
+            raise SystemExit("ERREUR: ligne d'en-tete introuvable")
         publiees = []
         for nom in COLONNES_PUBLIEES:
             if nom not in entete:
@@ -111,8 +116,14 @@ def lire_classeur(chemin):
         valeurs_publiees = set()
         surveillees = {c: set() for c in COLONNES_SURVEILLEES}
         colorees = []
-        for rangee in feuille.iter_rows(min_row=LIGNE_ENTETE + 1):
+        chapitres = []
+        i_ep = entete.index("épisode")
+        for rangee in feuille.iter_rows(min_row=ligne_entete + 1):
             valeurs = [c.value for c in rangee]
+            cel = texte(valeurs[i_ep]) if i_ep < len(valeurs) else ""
+            marque = RE_CHAPITRES.search(cel)
+            if marque:
+                chapitres.append([x.strip() for x in cel[marque.end():].splitlines() if x.strip()])
             for i in publiees:
                 if i < len(valeurs):
                     valeurs_publiees.add(texte(valeurs[i]))
@@ -136,7 +147,7 @@ def lire_classeur(chemin):
     noms_exclus = [n for n in noms_non_publies
                    if any(n in p for p in valeurs_publiees)]
     noms_non_publies = [n for n in noms_non_publies if n not in noms_exclus]
-    return entete, noms_non_publies, noms_exclus, surveillees, colorees
+    return entete, noms_non_publies, noms_exclus, surveillees, colorees, chapitres
 
 
 def est_coloree(cellule):
@@ -164,7 +175,7 @@ def controler(classeur, chemin_page):
     page = octets.decode("utf-8")
 
     # (a) fuite
-    entete, noms_non_publies, noms_exclus, surveillees, colorees = lire_classeur(classeur)
+    entete, noms_non_publies, noms_exclus, surveillees, colorees, chapitres = lire_classeur(classeur)
     print(f"(a) noms de colonnes non publiees deja presents dans une colonne "
           f"publiee, donc non surveilles : {len(noms_exclus)}")
     for k, c in enumerate(COLONNES_SURVEILLEES, start=1):
@@ -193,7 +204,8 @@ def controler(classeur, chemin_page):
         nb_det += 1
         n_li = len(re.findall(r"<li>", m.group(1)))
         e = re.search(r'<span class="info">[^<]*?(\d+) \u00e9pisode', tr)
-        if e and int(e.group(1)) != n_li:
+        textes = [html.unescape(x) for x in re.findall(r"<li>(.*?)</li>", m.group(1), re.S)]
+        if e and int(e.group(1)) != n_li and textes not in chapitres:
             ecarts_d += 1
             echecs.append(f"(f) detail de {n_li} elements pour {e.group(1)} episodes")
     print(f"(f) details de series : {nb_det} ; en desaccord avec le nombre d'episodes : {ecarts_d}")

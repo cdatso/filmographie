@@ -5,13 +5,21 @@ generer-page.py -- page statique de la filmographie, depuis le classeur.
 Interpreteur declare : Python 3.12 (python.exe, PATH). Bibliotheque standard
 et openpyxl seuls -- aucune installation.
 
-Lit la feuille "Films DB" d'une COPIE du classeur (en-tete en ligne 3), en
-lecture seule, et ecrit un index.html autoportant : tableau HTML lisible sans
-JavaScript, tri et filtres par un script ecrit dans la page, aucune ressource
-externe.
+Lit la feuille "Films DB" d'une COPIE du classeur (en-tete cherche dans les
+cinq premieres lignes : la ligne qui porte "TITRES"), en lecture seule, et ecrit
+un index.html autoportant : tableau HTML lisible sans JavaScript, tri et filtres
+par un script ecrit dans la page, aucune ressource externe.
 
-Seules onze colonnes sont lues, reperees par leur nom (COLONNES ci-dessous).
-Aucune autre colonne n'est lue.
+Seules quatorze colonnes sont lues, reperees par leur nom (COLONNES
+ci-dessous). Aucune autre colonne n'est lue.
+
+Pour les series, les colonnes "saison" et "episode" font foi ; les titres ne
+servent que si elles ne donnent rien (desaccords listes au rapport) :
+  saison : "saison N" (partie ignoree), "saison unique" (= 1) sur les lignes,
+    "N saisons" sur la ligne generique ; les numeros distincts se comptent ;
+  episode : "N ep." sur la ligne generique, sinon la somme des lignes
+    ("N ep." = N, "episodes a-b" = b-a+1, un titre = 1, vide = 0) ; deux lignes
+    de meme saison et de meme intervalle dans le titre comptent une fois.
 
 Fail-closed : le script n'annonce que ce qu'il a compte ; il sort en code non
 nul des qu'un controle echoue (colonne absente, categorie inconnue, comptes
@@ -34,9 +42,9 @@ from pathlib import Path
 import openpyxl
 
 FEUILLE = "Films DB"
-LIGNE_ENTETE = 3
+LIGNES_ENTETE_MAX = 5
 
-# Les onze colonnes lues, par leur nom exact dans la ligne d'en-tete.
+# Les quatorze colonnes lues, par leur nom exact dans la ligne d'en-tete.
 C_TITRE = "TITRES"
 C_ORIGINAL = "titre original"
 C_CATEGORIE = "Cat\u00e9gories"
@@ -48,8 +56,12 @@ C_DUREE = "dur\u00e9e (min.)"
 C_ANNEE = "ann\u00e9e"
 C_GENRES = "genres SC"
 C_PAYS = "Pays d'origine"
+C_SAISON = "saison"
+C_EPISODE = "épisode"
+C_DVD = "nbre de DVDs"
 COLONNES = (C_TITRE, C_ORIGINAL, C_CATEGORIE, C_NOM, C_REALISATEUR, C_MUET,
-            C_NB, C_DUREE, C_ANNEE, C_GENRES, C_PAYS)
+            C_NB, C_DUREE, C_ANNEE, C_GENRES, C_PAYS, C_SAISON, C_EPISODE,
+            C_DVD)
 
 # Categories (R-4 et R-6).
 SERIE = "S\u00e9rie"
@@ -134,6 +146,16 @@ def premiere_annee(valeur):
     return int(m.group(0)) if m else None
 
 
+def toutes_annees(valeur):
+    """Toutes les annees d'une cellule ("1967-1968") ; sert aux series."""
+    return [int(a) for a in re.findall(r"(?<!\d)(?:18|19|20)\d{2}(?!\d)", texte(valeur))]
+
+
+def nombre_entier(valeur):
+    m = re.fullmatch(r"(\d+)(?:\.0)?", texte(valeur))
+    return int(m.group(1)) if m else None
+
+
 # ---------------------------------------------------------------- lecture
 
 def est_coloree(cellule):
@@ -151,11 +173,12 @@ def lire_classeur(chemin):
         if FEUILLE not in classeur.sheetnames:
             raise Arret(f"feuille absente : {FEUILLE!r}")
         feuille = classeur[FEUILLE]
-        lignes = feuille.iter_rows(values_only=True)
-        entete = None
-        for numero, valeurs in enumerate(lignes, start=1):
-            if numero == LIGNE_ENTETE:
-                entete = [texte(v) for v in valeurs]
+        entete, ligne_entete = None, 0
+        premieres = feuille.iter_rows(max_row=LIGNES_ENTETE_MAX, values_only=True)
+        for numero, valeurs in enumerate(premieres, start=1):
+            noms = [texte(v) for v in valeurs]
+            if C_TITRE in noms:
+                entete, ligne_entete = noms, numero
                 break
         if entete is None:
             raise Arret("ligne d'en-tete introuvable")
@@ -165,8 +188,8 @@ def lire_classeur(chemin):
                 raise Arret(f"colonne attendue absente : {nom!r}")
             index[nom] = entete.index(nom)
         enregistrements = []
-        cellules = feuille.iter_rows(min_row=LIGNE_ENTETE + 1)
-        for numero, rangee in enumerate(cellules, start=LIGNE_ENTETE + 1):
+        cellules = feuille.iter_rows(min_row=ligne_entete + 1)
+        for numero, rangee in enumerate(cellules, start=ligne_entete + 1):
             valeurs = [c.value for c in rangee]
             def lire(nom):
                 i = index[nom]
@@ -193,6 +216,10 @@ def lire_classeur(chemin):
                 "genres": "" if genres_colores else texte(lire(C_GENRES)),
                 "genres_colores": genres_colores,
                 "pays": texte(lire(C_PAYS)),
+                "annees": toutes_annees(lire(C_ANNEE)),
+                "saison": texte(lire(C_SAISON)),
+                "episode": texte(lire(C_EPISODE)),
+                "dvd": texte(lire(C_DVD)),
             })
     finally:
         classeur.close()
@@ -354,23 +381,107 @@ def reste_du_titre(titre_ligne, titre_serie):
     return re.sub(r"^[\s,.;:\-\u2013\u2014]+", "", " ".join(jetons[i:]))
 
 
-def detail_serie(s, episodes):
+RE_SAISON = re.compile(r"^saison\s+(unique|\d+)\b(.*)$")
+RE_TOTAL_SAISONS = re.compile(r"^(\d+)\s+saisons?\b")
+RE_NOMBRE = re.compile(r"^(\d+)\s*(?:ep\b\.?|episodes?\b)")
+RE_PLAGE = re.compile(r"\b(?:episodes?|chapitres?)\s+(\d+)\s*-\s*(\d+)")
+RE_PREFIXE_NOMBRE = re.compile(r"^\d+\s*(?:ép\b\.?|ep\b\.?|épisodes?\b|episodes?\b)\s*", re.I)
+RE_MARQUE_DETAIL = re.compile(r"^\(d[ée]tail\)\s*:?\s*", re.I)
+
+
+def lire_saison(cellule):
+    """(numero, partie) pour "saison N" ou "saison unique" ; None sinon."""
+    m = RE_SAISON.match(bas(cellule))
+    if not m:
+        return None
+    return (1 if m.group(1) == "unique" else int(m.group(1))), normaliser(m.group(2))
+
+
+def saisons_colonne(base, lignes):
+    if base:
+        m = RE_TOTAL_SAISONS.match(bas(base["saison"]))
+        if m:
+            return int(m.group(1))
+    lues = [lire_saison(l["saison"]) for l in ([base] if base else []) + lignes]
+    numeros = {x[0] for x in lues if x}
+    return len(numeros) if numeros else None
+
+
+def episodes_colonne(base, lignes):
+    if base:
+        m = RE_NOMBRE.match(bas(base["episode"]))
+        if m:
+            return int(m.group(1))
+    valeurs = {}
+    for l in lignes:
+        if not l["episode"]:
+            continue
+        saison = lire_saison(l["saison"])
+        t = bas(l["episode"])
+        plage = RE_PLAGE.search(t)
+        nombre = RE_NOMBRE.match(t)
+        if plage:
+            a, b = int(plage.group(1)), int(plage.group(2))
+            valeurs[("plage", saison, a, b)] = b - a + 1
+        elif nombre:
+            du_titre = RE_PLAGE.search(bas(l["titre"]))
+            rang = du_titre.groups() if du_titre else l["ligne"]
+            valeurs.setdefault(("nombre", saison, rang), int(nombre.group(1)))
+        else:
+            valeurs[("titre", normaliser(l["episode"]))] = 1
+    return sum(valeurs.values()) if valeurs else None
+
+
+def dvd_serie(base, lignes):
+    if base and nombre_entier(base["dvd"]):
+        return nombre_entier(base["dvd"])
+    total = sum(nombre_entier(l["dvd"]) or 0 for l in lignes)
+    return total or None
+
+
+def detail_du_titre(ligne, titre_serie):
+    reste = reste_du_titre(ligne["titre"], titre_serie)
+    ps = parties(reste)
+    if len(ps) >= 2:
+        return [re.sub(r"^\d+\s+", "", ps[0])] + ps[1:]
+    m = MOTIF_CODE.search(bas(reste))
+    if m:
+        code = reste[m.start():m.end()]
+        propre = re.sub(r"^[\s\W_]+", "", reste[m.end():])
+        return [propre or code.strip()]
+    return [reste or ligne["titre"]]
+
+
+def detail_de_colonne(cellule):
+    """Elements lus dans la cellule "episode" ; liste vide si elle n'en porte pas."""
+    if not cellule:
+        return []
+    m = RE_PREFIXE_NOMBRE.match(cellule)
+    if m:
+        reste = cellule[m.end():].strip()
+        marque = RE_MARQUE_DETAIL.match(reste)
+        if marque:
+            return [x.strip() for x in reste[marque.end():].splitlines() if x.strip()]
+        ps = parties(reste)
+        if len(ps) >= 2:
+            return ps
+        return [reste] if reste else []
+    reste = re.sub(r"^\d+\s*-\s*", "", cellule).strip()
+    return [reste] if reste else []
+
+
+def detail_serie(s):
     """Elements du detail d'une serie documentaire, dans l'ordre du classeur."""
     elements = []
     for l in s["lignes"]:
+        lus = detail_de_colonne(l["episode"])
+        # Titre "Nom N ..." (un volume d'un ensemble nomme) dont la cellule ne
+        # porte que la fin : on garde le titre, qui nomme l'ensemble.
         reste = reste_du_titre(l["titre"], s["titre"])
-        ps = parties(reste)
-        if len(ps) >= 2:
-            premier = re.sub(r"^\d+\s+", "", ps[0])
-            elements.extend([premier] + ps[1:])
-            continue
-        m = MOTIF_CODE.search(bas(reste))
-        if m:
-            code = reste[m.start():m.end()]
-            propre = re.sub(r"^[\s\W_]+", "", reste[m.end():])
-            elements.append(propre or code.strip())
-        else:
-            elements.append(reste or l["titre"])
+        if (len(lus) == 1 and re.match(r"^[^\W\d_]+\s+\d+\s", reste)
+                and normaliser(reste).endswith(normaliser(lus[0]))):
+            lus = [reste]
+        elements.extend(lus or detail_du_titre(l, s["titre"]))
     return elements
 
 
@@ -417,8 +528,21 @@ def decrire_serie(s):
         vols = {v for l in lignes for v in volumes(l["titre"])}
         if vols:
             saisons, regle_sa = len(vols), "numeros de volume avant \"episodes a-b\""
+    # Les colonnes d'abord ; ce que les titres disaient reste a defaut.
+    desaccords = []
+    for nom_nombre, lu, des_titres in (("saisons", saisons_colonne(base, lignes), saisons),
+                                       ("episodes", episodes_colonne(base, lignes), episodes)):
+        if lu is None:
+            continue
+        regle = regle_sa if nom_nombre == "saisons" else regle_ep
+        if des_titres and des_titres != lu:
+            desaccords.append((nom_nombre, lu, des_titres, regle))
+        if nom_nombre == "saisons":
+            saisons, regle_sa = lu, "colonne"
+        else:
+            episodes, regle_ep = lu, "colonne"
     toutes = ([base] if base else []) + lignes
-    annees = [e["annee1"] for e in toutes if e["annee1"] is not None]
+    annees = [a for e in toutes for a in e["annees"]]
     if annees:
         a, b = min(annees), max(annees)
         annee = str(a) if a == b else f"{a}{TIRET_ANNEES}{b}"
@@ -454,8 +578,10 @@ def decrire_serie(s):
         "nb_lignes": len(lignes),
         "regle_saisons": regle_sa,
         "regle_episodes": regle_ep,
+        "desaccords": desaccords,
+        "dvd": dvd_serie(base, lignes),
         "documentaire": bool(base) and base["categorie"] == SERIE_DOC,
-        "detail": detail_serie(s, episodes) if base and base["categorie"] == SERIE_DOC and lignes else [],
+        "detail": detail_serie(s) if base and base["categorie"] == SERIE_DOC and lignes else [],
     }
 
 
@@ -492,6 +618,8 @@ def ligne_html(e, i):
             infos.append(f"{e['saisons']} saison" + ("s" if e["saisons"] > 1 else ""))
         if e["episodes"]:
             infos.append(f"{e['episodes']} \u00e9pisode" + ("s" if e["episodes"] > 1 else ""))
+        if e["dvd"]:
+            infos.append(f"{e['dvd']} DVD")
         if infos:
             titre += f'<br><span class="info">{html.escape(", ".join(infos))}</span>'
         if e.get("detail"):
@@ -847,6 +975,17 @@ def generer(classeur, sortie):
     print(f"entrees de series : {len(series)} (lignes generiques "
           f"{sum(1 for s in series if not s['groupe'])}, groupes "
           f"{sum(1 for s in series if s['groupe'])})")
+    vues = [e for e in entrees if e.get("serie")]
+    ecarts = [(e["titre"], x) for e in vues for x in e["desaccords"]]
+    print(f"desaccords colonne / titres : {len(ecarts)}")
+    for titre, (nombre, lu, des_titres, regle) in ecarts:
+        print(f"  {titre} : {nombre} colonne={lu}, titres={des_titres} ({regle})")
+    ignorees = [e for e in enregistrements
+                if e["saison"] and (e["categorie"] in GENERIQUES or e["categorie"] in DETAILS)
+                and not lire_saison(e["saison"]) and not RE_TOTAL_SAISONS.match(bas(e["saison"]))]
+    print(f"cellules 'saison' de forme ignoree : {len(ignorees)}")
+    for e in ignorees:
+        print(f"  ligne {e['ligne']} : {e['saison']!r}")
     print(f"N = {n} ; F = {comptes['F']} ; D = {comptes['D']} ; "
           f"C = {comptes['C']} ; S = {comptes['S']}")
     print(f"lignes de corps ecrites : {nb_tr}")
