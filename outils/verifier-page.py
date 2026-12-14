@@ -117,7 +117,7 @@ def lire_classeur(chemin):
         surveillees = {c: set() for c in COLONNES_SURVEILLEES}
         colorees = []
         chapitres = []
-        i_ep = entete.index("épisode")
+        i_ep = entete.index("\u00e9pisode")
         for rangee in feuille.iter_rows(min_row=ligne_entete + 1):
             valeurs = [c.value for c in rangee]
             cel = texte(valeurs[i_ep]) if i_ep < len(valeurs) else ""

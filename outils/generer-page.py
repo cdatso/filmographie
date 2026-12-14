@@ -57,7 +57,7 @@ C_ANNEE = "ann\u00e9e"
 C_GENRES = "genres SC"
 C_PAYS = "Pays d'origine"
 C_SAISON = "saison"
-C_EPISODE = "épisode"
+C_EPISODE = "\u00e9pisode"
 C_DVD = "nbre de DVDs"
 COLONNES = (C_TITRE, C_ORIGINAL, C_CATEGORIE, C_NOM, C_REALISATEUR, C_MUET,
             C_NB, C_DUREE, C_ANNEE, C_GENRES, C_PAYS, C_SAISON, C_EPISODE,
@@ -385,8 +385,8 @@ RE_SAISON = re.compile(r"^saison\s+(unique|\d+)\b(.*)$")
 RE_TOTAL_SAISONS = re.compile(r"^(\d+)\s+saisons?\b")
 RE_NOMBRE = re.compile(r"^(\d+)\s*(?:ep\b\.?|episodes?\b)")
 RE_PLAGE = re.compile(r"\b(?:episodes?|chapitres?)\s+(\d+)\s*-\s*(\d+)")
-RE_PREFIXE_NOMBRE = re.compile(r"^\d+\s*(?:ép\b\.?|ep\b\.?|épisodes?\b|episodes?\b)\s*", re.I)
-RE_MARQUE_DETAIL = re.compile(r"^\(d[ée]tail\)\s*:?\s*", re.I)
+RE_PREFIXE_NOMBRE = re.compile(r"^\d+\s*(?:\u00e9p\b\.?|ep\b\.?|\u00e9pisodes?\b|episodes?\b)\s*", re.I)
+RE_MARQUE_DETAIL = re.compile(r"^\(d[\u00e9e]tail\)\s*:?\s*", re.I)
 
 
 def lire_saison(cellule):
