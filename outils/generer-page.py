@@ -136,6 +136,15 @@ def premiere_annee(valeur):
 
 # ---------------------------------------------------------------- lecture
 
+def est_coloree(cellule):
+    """Vrai si la cellule porte un fond plein colore (autre que blanc ou sans couleur)."""
+    f = getattr(cellule, "fill", None)
+    if f is None or not getattr(f, "fill_type", None):
+        return False
+    rgb = getattr(getattr(f, "fgColor", None), "rgb", None)
+    return isinstance(rgb, str) and rgb not in ("00000000", "FFFFFFFF")
+
+
 def lire_classeur(chemin):
     classeur = openpyxl.load_workbook(chemin, read_only=True, data_only=True)
     try:
@@ -156,8 +165,9 @@ def lire_classeur(chemin):
                 raise Arret(f"colonne attendue absente : {nom!r}")
             index[nom] = entete.index(nom)
         enregistrements = []
-        for numero, valeurs in enumerate(lignes, start=LIGNE_ENTETE + 1):
-            valeurs = list(valeurs)
+        cellules = feuille.iter_rows(min_row=LIGNE_ENTETE + 1)
+        for numero, rangee in enumerate(cellules, start=LIGNE_ENTETE + 1):
+            valeurs = [c.value for c in rangee]
             def lire(nom):
                 i = index[nom]
                 return valeurs[i] if i < len(valeurs) else None
@@ -165,6 +175,9 @@ def lire_classeur(chemin):
             if not titre:
                 continue
             duree = lire(C_DUREE)
+            # Une cellule de genres sur fond colore (valeur douteuse, non relue) n'est jamais publiee.
+            ig = index[C_GENRES]
+            genres_colores = ig < len(rangee) and est_coloree(rangee[ig])
             enregistrements.append({
                 "ligne": numero,
                 "titre": titre,
@@ -177,7 +190,8 @@ def lire_classeur(chemin):
                 "duree": texte(duree),
                 "annee": texte(lire(C_ANNEE)),
                 "annee1": premiere_annee(lire(C_ANNEE)),
-                "genres": texte(lire(C_GENRES)),
+                "genres": "" if genres_colores else texte(lire(C_GENRES)),
+                "genres_colores": genres_colores,
                 "pays": texte(lire(C_PAYS)),
             })
     finally:
@@ -306,6 +320,60 @@ def episodes_ligne(titre):
     return int(m.group(1)) if m else None
 
 
+MOTIF_CODE = re.compile(r"(?<![a-z0-9])s\.?\s?(\d+)\s*\.?\s*e(\d+)(?![0-9])")
+MOTIF_INTERVALLE = re.compile(r"episodes?\s+(\d+)\s*-\s*(\d+)")
+MOTIF_VOLUME = re.compile(r"(?<![0-9])(\d+)\s+episodes?\s+\d+\s*-\s*\d+")
+
+
+def codes_episode(titre):
+    """Codes d'episode "S1 E1", "S1.E14" : couples (saison, episode)."""
+    return {(int(a), int(b)) for a, b in MOTIF_CODE.findall(bas(titre))}
+
+
+def fins_intervalles(titre):
+    return [int(b) for _, b in MOTIF_INTERVALLE.findall(bas(titre))]
+
+
+def volumes(titre):
+    return [int(v) for v in MOTIF_VOLUME.findall(bas(titre))]
+
+
+def parties(titre):
+    """Parties d'un titre : chacune finit par une periode entre parentheses (une annee a quatre chiffres)."""
+    return [m.group(0).strip(" ,") for m in re.finditer(r"[^()]*?\([^()]*\d{4}[^()]*\)", titre)]
+
+
+def reste_du_titre(titre_ligne, titre_serie):
+    """Ce que le titre d'une ligne rattachee ajoute au titre de la serie (memes mots en tete retires)."""
+    k = prefixe_commun(mots(titre_ligne), mots(titre_serie))
+    jetons = titre_ligne.split()
+    vus, i = 0, 0
+    while i < len(jetons) and vus < k:
+        vus += len(mots(jetons[i]))
+        i += 1
+    return re.sub(r"^[\s,.;:\-\u2013\u2014]+", "", " ".join(jetons[i:]))
+
+
+def detail_serie(s, episodes):
+    """Elements du detail d'une serie documentaire, dans l'ordre du classeur."""
+    elements = []
+    for l in s["lignes"]:
+        reste = reste_du_titre(l["titre"], s["titre"])
+        ps = parties(reste)
+        if len(ps) >= 2:
+            premier = re.sub(r"^\d+\s+", "", ps[0])
+            elements.extend([premier] + ps[1:])
+            continue
+        m = MOTIF_CODE.search(bas(reste))
+        if m:
+            code = reste[m.start():m.end()]
+            propre = re.sub(r"^[\s\W_]+", "", reste[m.end():])
+            elements.append(propre or code.strip())
+        else:
+            elements.append(reste or l["titre"])
+    return elements
+
+
 def decrire_serie(s):
     base = s["base"]
     lignes = s["lignes"]
@@ -330,6 +398,25 @@ def decrire_serie(s):
         valeurs = [episodes_ligne(l["titre"]) for l in numeros.values()]
         if all(v is not None for v in valeurs):
             episodes = sum(valeurs)
+    # Regles ajoutees (lecture des titres des lignes rattachees ; aucun nombre ecrit en dur), dans cet
+    # ordre, chacune seulement si les precedentes n'ont rien donne :
+    #   episodes : codes distincts, puis intervalles, puis parties ; saisons : numeros de volume.
+    regle_ep, regle_sa = ("titre ou lignes (regles du 06/12)" if episodes else ""), (
+        "titre ou lignes (regles du 06/12)" if saisons else "")
+    if episodes is None:
+        codes = {c for l in lignes for c in codes_episode(l["titre"])}
+        if codes:
+            episodes, regle_ep = len(codes), "codes d'episode distincts"
+    if episodes is None:
+        fins = [b for l in lignes for b in fins_intervalles(l["titre"])]
+        if fins:
+            episodes, regle_ep = max(fins), "intervalles d'episodes (plus grand b)"
+    if episodes is None and any(len(parties(l["titre"])) >= 2 for l in lignes):
+        episodes, regle_ep = sum(max(1, len(parties(l["titre"]))) for l in lignes), "parties (periodes entre parentheses)"
+    if saisons is None:
+        vols = {v for l in lignes for v in volumes(l["titre"])}
+        if vols:
+            saisons, regle_sa = len(vols), "numeros de volume avant \"episodes a-b\""
     toutes = ([base] if base else []) + lignes
     annees = [e["annee1"] for e in toutes if e["annee1"] is not None]
     if annees:
@@ -365,6 +452,10 @@ def decrire_serie(s):
         "pays": champ("pays"),
         "serie": True,
         "nb_lignes": len(lignes),
+        "regle_saisons": regle_sa,
+        "regle_episodes": regle_ep,
+        "documentaire": bool(base) and base["categorie"] == SERIE_DOC,
+        "detail": detail_serie(s, episodes) if base and base["categorie"] == SERIE_DOC and lignes else [],
     }
 
 
@@ -403,6 +494,9 @@ def ligne_html(e, i):
             infos.append(f"{e['episodes']} \u00e9pisode" + ("s" if e["episodes"] > 1 else ""))
         if infos:
             titre += f'<br><span class="info">{html.escape(", ".join(infos))}</span>'
+        if e.get("detail"):
+            items = "".join(f"<li>{html.escape(x)}</li>" for x in e["detail"])
+            titre += f'<details class="detail"><summary>D\u00e9tail</summary><ol>{items}</ol></details>'
     elif e["original"] and normaliser(e["original"]) != normaliser(e["titre"]):
         titre += f'<br><i class="orig">{html.escape(e["original"])}</i>'
     marques = []
@@ -744,6 +838,7 @@ def generer(classeur, sortie):
 
     print("=== rapport generer-page.py (fail-closed) ===")
     print(f"lignes de donnees lues : {lus}")
+    print(f"cellules de genres colorees (non publiees) : {sum(1 for e in enregistrements if e['genres_colores'])}")
     print(f"doublons stricts retires : {len(doublons)}")
     for e, premiere in doublons:
         print(f"  ligne {e['ligne']} (doublon de la ligne {premiere['ligne']})")

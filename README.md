@@ -14,6 +14,12 @@ stricts, regroupe les saisons et les épisodes sous le titre de leur série, et 
 autoportante : tableau lisible sans JavaScript, tri et filtres par un script écrit dans la page,
 aucune ressource externe.
 
+Pour une série, les nombres de saisons et d'épisodes se lisent dans les titres de ses lignes
+(nombres écrits dans le titre, codes « S1 E1 », intervalles « épisodes 1-6 », parties datées) ;
+une série documentaire montre aussi, sous son titre, la liste repliable de ses épisodes ou de ses
+parties. Une cellule de genres sur fond coloré (valeur pas encore relue) n'est pas publiée : la
+page affiche « — ».
+
 ## Régénérer la page
 
 Sur une copie du classeur, jamais sur l'original :
@@ -22,8 +28,10 @@ Sur une copie du classeur, jamais sur l'original :
     python -B -I outils/verifier-page.py --classeur <copie.xlsx> --page index.html
 
 `verifier-page.py` sort en code 0 seulement si tout passe : aucune valeur des colonnes non
-publiées dans la page, comptes cohérents, aucune ressource externe, aucun chemin local. La page
-n'est jamais éditée à la main.
+publiées dans la page (colonnes désignées par l'empreinte de leur nom, jamais nommées dans ce
+dépôt), aucun genre d'une cellule colorée, un détail de série égal à son nombre d'épisodes,
+comptes cohérents, aucune ressource externe, aucun chemin local. La page n'est jamais éditée à la
+main.
 
 Prérequis : Python 3 et `openpyxl`.
 

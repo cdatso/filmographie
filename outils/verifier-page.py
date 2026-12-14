@@ -8,23 +8,30 @@ et openpyxl seuls -- aucune installation.
 Code 0 seulement si TOUT passe ; code 1 sinon, chaque echec nomme.
 
 (a) fuite : aucune valeur distincte de six caracteres ou plus des colonnes
-    13, 14, 15, 20, 21 et 22 de la feuille "Films DB" (reperees par leur
-    numero, jamais nommees ici), absente des onze colonnes publiees,
-    n'apparait dans la page ; aucun nom de colonne non publiee (lus a
-    l'execution dans la ligne d'en-tete) n'y apparait non plus. Une valeur
-    ou un nom deja present, meme en partie, dans une colonne publiee n'est
-    pas surveille : il est public par ailleurs ;
+    surveillees de la feuille "Films DB" (designees par l'empreinte SHA-256
+    de leur nom d'en-tete : aucun nom n'est ecrit ici ; une colonne surveillee
+    absente est une erreur), absente des onze colonnes publiees, n'apparait
+    dans la page ; aucun nom de colonne non publiee (lus a l'execution dans la
+    ligne d'en-tete) n'y apparait non plus. Une valeur ou un nom deja present,
+    meme en partie, dans une colonne publiee n'est pas surveille : il est
+    public par ailleurs ;
 (b) comptes : le nombre de lignes du corps du tableau egale N, et
     F + D + C + S = N (nombres relus dans la page) ;
 (c) forme : pas de BOM, pas de retour chariot, aucun script ni feuille de
     style ni import externe, aucune URL autre que l'adresse du site ;
-(d) identifiants : ni identifiant interne, ni chemin local dans la page.
+(d) identifiants : ni identifiant interne, ni chemin local dans la page ;
+(e) genres : une cellule de "genres SC" sur fond colore (valeur douteuse,
+    non relue) n'est affichee sur aucune ligne de la page qui lui correspond
+    (meme titre, meme annee) ;
+(f) series documentaires : le detail repliable compte autant d'elements que
+    le nombre d'episodes affiche.
 
 Usage :
   python -B -I verifier-page.py --classeur <copie.xlsx> --page <index.html>
 """
 
 import argparse
+import hashlib
 import html
 import re
 import sys
@@ -34,7 +41,22 @@ import openpyxl
 
 FEUILLE = "Films DB"
 LIGNE_ENTETE = 3
-COLONNES_SURVEILLEES = (13, 14, 15, 20, 21, 22)
+# Colonnes surveillees, designees par leur NOM en ligne d'en-tete -- mais ce fichier est public :
+# chaque nom y figure par son empreinte SHA-256 (UTF-8), jamais en clair. A l'execution, la colonne
+# est celle dont le nom a cette empreinte ; une empreinte sans colonne, ou deux colonnes pour une
+# empreinte, est une ERREUR (code non nul). Les trois premieres empreintes visent des colonnes pas
+# encore publiees : elles sortiront de la liste quand la page les montrera.
+COLONNES_SURVEILLEES = (
+    "6c1e45df0c29d492909b2a6f0d93cd106b60a679b26bcd1801f61054e670c41b",
+    "43bbf47ddaff3614fca3ad992b39bc8ff7fce11ec722e530c1810e63b7e81ed7",
+    "783e5cad222fc05237bff7018cdaf0f2b36f34033ed70e0cdb6702fe3d9eb834",
+    "d144c63e39f783e2b53e8e806958249fff5cbaa261db5fe88576ee394bf77a12",
+    "4a12e67b27519b605e7723fc4708a6c896c65fcb6e82f3cd4fabdc6622b2670f",
+    "8be51913d5f5bdb44f03a45801b83ad94d5ad4612507c0e56d0e60f921d29094",
+    "f24309c4817f65ca524051c328543ce063dbb04c7911f5c013d818dfba983771",
+    "66ea03a2c74367408d15858062a7debe9619abcfbc2caa1f9da62736c86c3642",
+)
+C_GENRES = "genres SC"
 LONGUEUR_MIN = 6
 URL_ADMISE = "https://www.cdatso.be/"
 
@@ -78,18 +100,30 @@ def lire_classeur(chemin):
             publiees.append(entete.index(nom))
         noms_non_publies = [n for i, n in enumerate(entete)
                             if n and i not in publiees]
+        empreintes = [hashlib.sha256(n.encode("utf-8")).hexdigest() for n in entete]
+        rang = {}
+        for k, e in enumerate(COLONNES_SURVEILLEES, start=1):
+            if empreintes.count(e) != 1:
+                raise SystemExit(f"ERREUR: colonne surveillee n{k} absente ou en double ({empreintes.count(e)})")
+            rang[e] = empreintes.index(e)
+        ig = entete.index(C_GENRES)
+        it, ia = entete.index("TITRES"), entete.index("ann\u00e9e")
         valeurs_publiees = set()
         surveillees = {c: set() for c in COLONNES_SURVEILLEES}
-        for valeurs in lignes:
-            valeurs = list(valeurs)
+        colorees = []
+        for rangee in feuille.iter_rows(min_row=LIGNE_ENTETE + 1):
+            valeurs = [c.value for c in rangee]
             for i in publiees:
                 if i < len(valeurs):
                     valeurs_publiees.add(texte(valeurs[i]))
             for c in COLONNES_SURVEILLEES:
-                if c - 1 < len(valeurs):
-                    v = texte(valeurs[c - 1])
+                i = rang[c]
+                if i < len(valeurs):
+                    v = texte(valeurs[i])
                     if len(v) >= LONGUEUR_MIN:
                         surveillees[c].add(v)
+            if ig < len(rangee) and texte(valeurs[ig]) and est_coloree(rangee[ig]):
+                colorees.append((texte(valeurs[it]), texte(valeurs[ia]), texte(valeurs[ig])))
     finally:
         classeur.close()
     # Une valeur qui figure deja, meme en partie, dans une colonne publiee
@@ -102,7 +136,26 @@ def lire_classeur(chemin):
     noms_exclus = [n for n in noms_non_publies
                    if any(n in p for p in valeurs_publiees)]
     noms_non_publies = [n for n in noms_non_publies if n not in noms_exclus]
-    return entete, noms_non_publies, noms_exclus, surveillees
+    return entete, noms_non_publies, noms_exclus, surveillees, colorees
+
+
+def est_coloree(cellule):
+    f = getattr(cellule, "fill", None)
+    if f is None or not getattr(f, "fill_type", None):
+        return False
+    rgb = getattr(getattr(f, "fgColor", None), "rgb", None)
+    return isinstance(rgb, str) and rgb not in ("00000000", "FFFFFFFF")
+
+
+def lignes_de_page(page):
+    """(titre, annee, genres affiches) de chaque ligne du corps du tableau."""
+    sortie = []
+    for tr in re.findall(r"<tr data-i=.*?</tr>", page, re.S):
+        tds = re.findall(r"<td>(.*?)</td>", tr, re.S)
+        if len(tds) >= 5:
+            titre = html.unescape(re.split(r"<br>|<details", tds[1])[0])
+            sortie.append((titre, html.unescape(tds[2]), html.unescape(tds[4]), tr))
+    return sortie
 
 
 def controler(classeur, chemin_page):
@@ -111,17 +164,39 @@ def controler(classeur, chemin_page):
     page = octets.decode("utf-8")
 
     # (a) fuite
-    entete, noms_non_publies, noms_exclus, surveillees = lire_classeur(classeur)
+    entete, noms_non_publies, noms_exclus, surveillees, colorees = lire_classeur(classeur)
     print(f"(a) noms de colonnes non publiees deja presents dans une colonne "
           f"publiee, donc non surveilles : {len(noms_exclus)}")
-    for c in COLONNES_SURVEILLEES:
-        nom = entete[c - 1] if c - 1 < len(entete) else ""
+    for k, c in enumerate(COLONNES_SURVEILLEES, start=1):
         trouvees = sorted(v for v in surveillees[c]
                           if v in page or html.escape(v) in page)
-        print(f"(a) colonne {c} : {len(surveillees[c])} valeurs surveillees, "
+        print(f"(a) colonne surveillee n{k} : {len(surveillees[c])} valeurs surveillees, "
               f"{len(trouvees)} trouvees dans la page")
         for v in trouvees:
-            echecs.append(f"(a) fuite de la colonne {c} ({nom}) : {v!r}")
+            echecs.append(f"(a) fuite de la colonne surveillee n{k} : {v!r}")
+    # (e) genres colores : la ligne de la page qui correspond (titre, annee) n'affiche pas ces genres
+    rangs = lignes_de_page(page)
+    fuites_g = 0
+    for titre, annee, genres in colorees:
+        for t, a, g, _ in rangs:
+            if t == titre and a == (annee or "\u2014") and g != "\u2014":
+                fuites_g += 1
+                echecs.append(f"(e) genres d'une cellule coloree affiches sur la ligne de {titre!r}")
+    print(f"(e) cellules de genres colorees : {len(colorees)} ; lignes de la page qui les affichent : {fuites_g}")
+    # (f) detail des series documentaires : autant d'elements que d'episodes comptes
+    ecarts_d = 0
+    nb_det = 0
+    for _, _, _, tr in rangs:
+        m = re.search(r'<details class="detail">.*?<ol>(.*?)</ol>', tr, re.S)
+        if not m:
+            continue
+        nb_det += 1
+        n_li = len(re.findall(r"<li>", m.group(1)))
+        e = re.search(r'<span class="info">[^<]*?(\d+) \u00e9pisode', tr)
+        if e and int(e.group(1)) != n_li:
+            ecarts_d += 1
+            echecs.append(f"(f) detail de {n_li} elements pour {e.group(1)} episodes")
+    print(f"(f) details de series : {nb_det} ; en desaccord avec le nombre d'episodes : {ecarts_d}")
     noms_trouves = [n for n in noms_non_publies
                     if n in page or html.escape(n) in page]
     print(f"(a) noms de colonnes non publiees : {len(noms_non_publies)}, "
