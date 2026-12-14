@@ -10,8 +10,15 @@ cinq premieres lignes : la ligne qui porte "TITRES"), en lecture seule, et ecrit
 un index.html autoportant : tableau HTML lisible sans JavaScript, tri et filtres
 par un script ecrit dans la page, aucune ressource externe.
 
-Seules quatorze colonnes sont lues, reperees par leur nom (COLONNES
+Seules dix-sept colonnes sont lues, reperees par leur nom (COLONNES
 ci-dessous). Aucune autre colonne n'est lue.
+
+Production, interpretes et fiche : une cellule sur fond colore (valeur
+douteuse, non relue) n'est jamais publiee (la page affiche un tiret, ou un
+titre sans lien) ; le rapport compte ces cellules. Le titre devient un lien
+vers la fiche (nouvel onglet) seulement si l'adresse est en https et que son
+domaine est l'un de DOMAINES_FICHE. Une serie affiche les valeurs de sa
+ligne generique.
 
 Pour les series, les colonnes "saison" et "episode" font foi ; les titres ne
 servent que si elles ne donnent rien (desaccords listes au rapport) :
@@ -59,9 +66,15 @@ C_PAYS = "Pays d'origine"
 C_SAISON = "saison"
 C_EPISODE = "\u00e9pisode"
 C_DVD = "nbre de DVDs"
+C_PROD = "Prod. / Distrib."
+C_AVEC = "r\u00f4les principaux"
+C_FICHE = "fiche"
 COLONNES = (C_TITRE, C_ORIGINAL, C_CATEGORIE, C_NOM, C_REALISATEUR, C_MUET,
             C_NB, C_DUREE, C_ANNEE, C_GENRES, C_PAYS, C_SAISON, C_EPISODE,
-            C_DVD)
+            C_DVD, C_PROD, C_AVEC, C_FICHE)
+# Les seuls domaines vers lesquels un titre peut pointer.
+DOMAINES_FICHE = ("fr.wikipedia.org", "en.wikipedia.org", "www.wikidata.org",
+                  "www.allocine.fr", "www.imdb.com")
 
 # Categories (R-4 et R-6).
 SERIE = "S\u00e9rie"
@@ -167,6 +180,12 @@ def est_coloree(cellule):
     return isinstance(rgb, str) and rgb not in ("00000000", "FFFFFFFF")
 
 
+def fiche_admise(adresse):
+    """L'adresse d'une fiche : https, domaine de DOMAINES_FICHE, aucun caractere d'espacement ni guillemet."""
+    m = re.match(r"https://([^/\s\"'<>]+)/[^\s\"<>]*$", adresse or "")
+    return bool(m) and m.group(1).lower() in DOMAINES_FICHE
+
+
 def lire_classeur(chemin):
     classeur = openpyxl.load_workbook(chemin, read_only=True, data_only=True)
     try:
@@ -201,6 +220,16 @@ def lire_classeur(chemin):
             # Une cellule de genres sur fond colore (valeur douteuse, non relue) n'est jamais publiee.
             ig = index[C_GENRES]
             genres_colores = ig < len(rangee) and est_coloree(rangee[ig])
+            # Meme regle pour la production, les interpretes et la fiche.
+            enrichi, colores = {}, {}
+            for cle, nom in (("prod", C_PROD), ("avec", C_AVEC), ("fiche", C_FICHE)):
+                i = index[nom]
+                coloree = i < len(rangee) and est_coloree(rangee[i]) and bool(texte(lire(nom)))
+                colores[cle] = coloree
+                enrichi[cle] = "" if coloree else texte(lire(nom))
+            fiche_refusee = bool(enrichi["fiche"]) and not fiche_admise(enrichi["fiche"])
+            if fiche_refusee:
+                enrichi["fiche"] = ""
             enregistrements.append({
                 "ligne": numero,
                 "titre": titre,
@@ -220,6 +249,11 @@ def lire_classeur(chemin):
                 "saison": texte(lire(C_SAISON)),
                 "episode": texte(lire(C_EPISODE)),
                 "dvd": texte(lire(C_DVD)),
+                "prod": enrichi["prod"],
+                "avec": enrichi["avec"],
+                "fiche": enrichi["fiche"],
+                "colores": colores,
+                "fiche_refusee": fiche_refusee,
             })
     finally:
         classeur.close()
@@ -580,6 +614,10 @@ def decrire_serie(s):
         "regle_episodes": regle_ep,
         "desaccords": desaccords,
         "dvd": dvd_serie(base, lignes),
+        # Production, interpretes et fiche : ceux de la ligne generique seulement.
+        "prod": base["prod"] if base else "",
+        "avec": base["avec"] if base else "",
+        "fiche": base["fiche"] if base else "",
         "documentaire": bool(base) and base["categorie"] == SERIE_DOC,
         "detail": detail_serie(s) if base and base["categorie"] == SERIE_DOC and lignes else [],
     }
@@ -612,6 +650,9 @@ def cellule(valeur):
 
 def ligne_html(e, i):
     titre = html.escape(e["titre"])
+    if e.get("fiche") and fiche_admise(e["fiche"]):
+        titre = (f'<a href="{html.escape(e["fiche"])}" target="_blank" rel="noopener">'
+                 f"{titre}</a>")
     if e.get("serie"):
         infos = []
         if e["saisons"]:
@@ -648,6 +689,8 @@ def ligne_html(e, i):
         f' data-t="{html.escape(recherche_titre)}"'
         f' data-g="{html.escape(cle_recherche(e["genres"]))}"'
         f' data-p="{html.escape(cle_recherche(e["pays"]))}"'
+        f' data-pr="{html.escape(cle_recherche(e["prod"]))}"'
+        f' data-av="{html.escape(cle_recherche(e["avec"]))}"'
     )
     return (
         f"<tr{attributs}>"
@@ -657,6 +700,8 @@ def ligne_html(e, i):
         f"<td>{duree}</td>"
         f"<td>{cellule(e['genres'])}</td>"
         f"<td>{cellule(e['pays'])}</td>"
+        f"<td>{cellule(e['prod'])}</td>"
+        f"<td>{cellule(e['avec'])}</td>"
         f"<td>{categorie}</td>"
         "</tr>"
     )
@@ -730,6 +775,7 @@ th[aria-sort="descending"] button.tri::after { content: " \\2193"; }
 tbody tr + tr { border-top: 1px solid #e4ddcb; }
 .marque, .info { color: #555555; font-size: 0.85rem; }
 .orig { color: #555555; }
+tbody a { color: inherit; text-decoration-color: #b8993f; }
 footer {
   max-width: 72rem;
   margin: 2rem auto 0;
@@ -811,7 +857,8 @@ SCRIPT = r"""
 
   var champs = {
     r: document.getElementById("f-r"), t: document.getElementById("f-t"),
-    g: document.getElementById("f-g"), p: document.getElementById("f-p")
+    g: document.getElementById("f-g"), p: document.getElementById("f-p"),
+    pr: document.getElementById("f-pr"), av: document.getElementById("f-av")
   };
   var choixCat = document.getElementById("f-c");
   var de = document.getElementById("f-de"), a = document.getElementById("f-a");
@@ -894,6 +941,8 @@ def construire_page(entrees, comptes, horodatage):
 <th scope="col">Dur\u00e9e (min.)</th>
 <th scope="col">Genres</th>
 <th scope="col">Pays</th>
+<th scope="col">Production</th>
+<th scope="col">Avec</th>
 <th scope="col" data-tri="c" aria-sort="none"><button type="button" class="tri">Cat\u00e9gorie</button></th>
 </tr>
 <tr class="filtres" hidden>
@@ -903,6 +952,8 @@ def construire_page(entrees, comptes, horodatage):
 <th></th>
 <th><input id="f-g" type="search" aria-label="Filtrer par genres"></th>
 <th><input id="f-p" type="search" aria-label="Filtrer par pays"></th>
+<th><input id="f-pr" type="search" aria-label="Filtrer par production"></th>
+<th><input id="f-av" type="search" aria-label="Filtrer par interpr\u00e8tes"></th>
 <th><select id="f-c" aria-label="Filtrer par cat\u00e9gorie"><option value="">Toutes</option>{options}</select></th>
 </tr>
 </thead>
@@ -967,6 +1018,12 @@ def generer(classeur, sortie):
     print("=== rapport generer-page.py (fail-closed) ===")
     print(f"lignes de donnees lues : {lus}")
     print(f"cellules de genres colorees (non publiees) : {sum(1 for e in enregistrements if e['genres_colores'])}")
+    for cle, nom in (("prod", "production"), ("avec", "interpretes"), ("fiche", "fiche")):
+        print(f"cellules {nom} colorees (non publiees) : {sum(1 for e in enregistrements if e['colores'][cle])} ; "
+              f"publiees : {sum(1 for e in enregistrements if e[cle])}")
+    print(f"fiches refusees (domaine non admis ou adresse mal formee) : "
+          f"{sum(1 for e in enregistrements if e['fiche_refusee'])}")
+    print(f"titres en lien dans la page : {page.count(' target=' + chr(34) + '_blank' + chr(34))}")
     print(f"doublons stricts retires : {len(doublons)}")
     for e, premiere in doublons:
         print(f"  ligne {e['ligne']} (doublon de la ligne {premiere['ligne']})")

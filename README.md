@@ -8,19 +8,24 @@ La filmographie de Christo Datso, publiée sous `https://www.cdatso.be/filmograp
 Excel tenu à la main (feuille « Films DB »). Le classeur n'est pas dans ce dépôt et n'y entre
 jamais : il porte des colonnes personnelles qui ne sont pas publiées.
 
-Le générateur ne lit que quatorze colonnes : titre, titre original, catégorie, nom de famille du
+Le générateur ne lit que dix-sept colonnes : titre, titre original, catégorie, nom de famille du
 réalisateur, réalisateur, muet, noir et blanc, durée, année, genres, pays, saison, épisode, nombre
-de DVD. Il retire les doublons
+de DVD, production, interprètes principaux, fiche. Il retire les doublons
 stricts, regroupe les saisons et les épisodes sous le titre de leur série, et écrit une page
 autoportante : tableau lisible sans JavaScript, tri et filtres par un script écrit dans la page,
 aucune ressource externe.
+
+La page montre la société de production (colonne « Production ») et les interprètes principaux
+(colonne « Avec »), chacun avec son filtre ; le titre est un lien vers la fiche du film (Wikipédia,
+Wikidata, AlloCiné ou IMDb seulement), ouvert dans un nouvel onglet. Une série montre les valeurs
+de sa ligne générique.
 
 Pour une série, les nombres de saisons et d'épisodes se lisent dans les colonnes « saison » et
 « épisode » de ses lignes ; les titres ne servent qu'à défaut (nombres écrits, codes « S1 E1 »,
 intervalles « épisodes 1-6 », parties datées). Le nombre de DVD s'affiche à la suite. Une série
 documentaire montre aussi, sous son titre, la liste repliable de ses épisodes, parties ou
-chapitres. Une cellule de genres sur fond coloré (valeur pas encore relue) n'est pas publiée : la
-page affiche « — ».
+chapitres. Une cellule de genres, de production, d'interprètes ou de fiche sur fond coloré (valeur
+pas encore relue) n'est pas publiée : la page affiche « — », ou un titre sans lien.
 
 ## Régénérer la page
 
@@ -31,8 +36,9 @@ Sur une copie du classeur, jamais sur l'original :
 
 `verifier-page.py` sort en code 0 seulement si tout passe : aucune valeur des colonnes non
 publiées dans la page (colonnes désignées par l'empreinte de leur nom, jamais nommées dans ce
-dépôt), aucun genre d'une cellule colorée, un détail de série égal à son nombre d'épisodes (ou à sa liste de chapitres),
-comptes cohérents, aucune ressource externe, aucun chemin local. La page n'est jamais éditée à la
+dépôt), aucune valeur d'une cellule colorée (genres, production, interprètes, fiche), un détail
+de série égal à son nombre d'épisodes (ou à sa liste de chapitres), comptes cohérents, aucune
+ressource externe, aucun lien hors du site et des domaines de fiche admis, aucun chemin local. La page n'est jamais éditée à la
 main.
 
 Prérequis : Python 3 et `openpyxl`.

@@ -25,7 +25,14 @@ Code 0 seulement si TOUT passe ; code 1 sinon, chaque echec nomme.
     (meme titre, meme annee) ;
 (f) series documentaires : le detail repliable compte autant d'elements que
     le nombre d'episodes affiche ; seule exception, un detail qui reprend
-    exactement la liste de chapitres d'une cellule "episode" marquee (detail).
+    exactement la liste de chapitres d'une cellule "episode" marquee (detail) ;
+(g) production, interpretes, fiche : la valeur d'une cellule sur fond colore
+    (douteuse, non relue) n'est affichee ni sur la ligne de la page qui lui
+    correspond (meme titre, meme annee), ni nulle part dans la page si aucune
+    cellule publiee (non coloree) ne porte cette valeur ; une fiche coloree
+    n'est le lien d'aucun titre.
+Les liens de titre sont admis en (c) seulement vers les domaines de
+DOMAINES_FICHE, en https.
 
 Usage :
   python -B -I verifier-page.py --classeur <copie.xlsx> --page <index.html>
@@ -45,12 +52,9 @@ LIGNES_ENTETE_MAX = 5
 # Colonnes surveillees, designees par leur NOM en ligne d'en-tete -- mais ce fichier est public :
 # chaque nom y figure par son empreinte SHA-256 (UTF-8), jamais en clair. A l'execution, la colonne
 # est celle dont le nom a cette empreinte ; une empreinte sans colonne, ou deux colonnes pour une
-# empreinte, est une ERREUR (code non nul). Les trois premieres empreintes visent des colonnes pas
-# encore publiees : elles sortiront de la liste quand la page les montrera.
+# empreinte, est une ERREUR (code non nul). Les trois colonnes que la page montre desormais
+# (production, interpretes, fiche) sont sorties de la liste et rejoignent COLONNES_PUBLIEES.
 COLONNES_SURVEILLEES = (
-    "6c1e45df0c29d492909b2a6f0d93cd106b60a679b26bcd1801f61054e670c41b",
-    "43bbf47ddaff3614fca3ad992b39bc8ff7fce11ec722e530c1810e63b7e81ed7",
-    "783e5cad222fc05237bff7018cdaf0f2b36f34033ed70e0cdb6702fe3d9eb834",
     "d144c63e39f783e2b53e8e806958249fff5cbaa261db5fe88576ee394bf77a12",
     "4a12e67b27519b605e7723fc4708a6c896c65fcb6e82f3cd4fabdc6622b2670f",
     "8be51913d5f5bdb44f03a45801b83ad94d5ad4612507c0e56d0e60f921d29094",
@@ -60,13 +64,26 @@ COLONNES_SURVEILLEES = (
 C_GENRES = "genres SC"
 LONGUEUR_MIN = 6
 URL_ADMISE = "https://www.cdatso.be/"
+DOMAINES_FICHE = ("fr.wikipedia.org", "en.wikipedia.org", "www.wikidata.org",
+                  "www.allocine.fr", "www.imdb.com")
+C_PROD, C_AVEC, C_FICHE = "Prod. / Distrib.", "r\u00f4les principaux", "fiche"
 
 # Les colonnes publiees (memes noms que le generateur).
 COLONNES_PUBLIEES = (
     "TITRES", "titre original", "Cat\u00e9gories", "NOM", "r\u00e9alisateur",
     "Muet", "N/B", "dur\u00e9e (min.)", "ann\u00e9e", "genres SC",
     "Pays d'origine", "saison", "\u00e9pisode", "nbre de DVDs",
+    C_PROD, C_AVEC, C_FICHE,
 )
+# Colonnes dont une cellule coloree n'est jamais publiee : sa valeur ne compte pas comme publique.
+COLORABLES = ("genres SC", C_PROD, C_AVEC, C_FICHE)
+
+
+def url_admise(url):
+    if url == URL_ADMISE:
+        return True
+    m = re.match(r"https://([^/\s\"'<>]+)/", url)
+    return bool(m) and m.group(1).lower() in DOMAINES_FICHE
 RE_CHAPITRES = re.compile(r"\(d[\u00e9e]tail\)\s*:?\s*", re.I)
 
 # Motifs interdits en (d), composes a l'execution pour que leur forme
@@ -116,8 +133,11 @@ def lire_classeur(chemin):
         valeurs_publiees = set()
         surveillees = {c: set() for c in COLONNES_SURVEILLEES}
         colorees = []
+        enrichies_colorees = []
+        sures_par_ligne = set()
         chapitres = []
         i_ep = entete.index("\u00e9pisode")
+        i_col = {entete.index(n): n for n in COLORABLES}
         for rangee in feuille.iter_rows(min_row=ligne_entete + 1):
             valeurs = [c.value for c in rangee]
             cel = texte(valeurs[i_ep]) if i_ep < len(valeurs) else ""
@@ -126,7 +146,15 @@ def lire_classeur(chemin):
                 chapitres.append([x.strip() for x in cel[marque.end():].splitlines() if x.strip()])
             for i in publiees:
                 if i < len(valeurs):
+                    if i in i_col and texte(valeurs[i]) and est_coloree(rangee[i]):
+                        if i_col[i] != C_GENRES:
+                            enrichies_colorees.append((texte(valeurs[it]), texte(valeurs[ia]),
+                                                       i_col[i], texte(valeurs[i])))
+                        continue
                     valeurs_publiees.add(texte(valeurs[i]))
+                    if i in i_col and texte(valeurs[i]):
+                        # meme titre, meme annee, meme valeur sur une ligne NON coloree : la page peut l'afficher
+                        sures_par_ligne.add((texte(valeurs[it]), texte(valeurs[ia]), texte(valeurs[i])))
             for c in COLONNES_SURVEILLEES:
                 i = rang[c]
                 if i < len(valeurs):
@@ -147,7 +175,8 @@ def lire_classeur(chemin):
     noms_exclus = [n for n in noms_non_publies
                    if any(n in p for p in valeurs_publiees)]
     noms_non_publies = [n for n in noms_non_publies if n not in noms_exclus]
-    return entete, noms_non_publies, noms_exclus, surveillees, colorees, chapitres
+    return (entete, noms_non_publies, noms_exclus, surveillees, colorees, chapitres,
+            enrichies_colorees, valeurs_publiees, sures_par_ligne)
 
 
 def est_coloree(cellule):
@@ -164,7 +193,8 @@ def lignes_de_page(page):
     for tr in re.findall(r"<tr data-i=.*?</tr>", page, re.S):
         tds = re.findall(r"<td>(.*?)</td>", tr, re.S)
         if len(tds) >= 5:
-            titre = html.unescape(re.split(r"<br>|<details", tds[1])[0])
+            # Le titre peut etre un lien : on n'en garde que le texte.
+            titre = html.unescape(re.sub(r"<[^>]+>", "", re.split(r"<br>|<details", tds[1])[0]))
             sortie.append((titre, html.unescape(tds[2]), html.unescape(tds[4]), tr))
     return sortie
 
@@ -175,7 +205,8 @@ def controler(classeur, chemin_page):
     page = octets.decode("utf-8")
 
     # (a) fuite
-    entete, noms_non_publies, noms_exclus, surveillees, colorees, chapitres = lire_classeur(classeur)
+    (entete, noms_non_publies, noms_exclus, surveillees, colorees, chapitres,
+     enrichies_colorees, valeurs_publiees, sures_par_ligne) = lire_classeur(classeur)
     print(f"(a) noms de colonnes non publiees deja presents dans une colonne "
           f"publiee, donc non surveilles : {len(noms_exclus)}")
     for k, c in enumerate(COLONNES_SURVEILLEES, start=1):
@@ -194,6 +225,29 @@ def controler(classeur, chemin_page):
                 fuites_g += 1
                 echecs.append(f"(e) genres d'une cellule coloree affiches sur la ligne de {titre!r}")
     print(f"(e) cellules de genres colorees : {len(colorees)} ; lignes de la page qui les affichent : {fuites_g}")
+    # (g) production, interpretes, fiche colores : ni sur leur ligne, ni nulle part s'ils ne sont publics ailleurs
+    fuites_l, fuites_p = 0, 0
+    for titre, annee, nom, v in enrichies_colorees:
+        formes = (v, html.escape(v))
+        if (titre, annee, v) in sures_par_ligne:
+            continue
+        for t, a, _, tr in rangs:
+            # la cellule de SA colonne : Production (7e), Avec (8e), ou le lien du titre pour une fiche
+            tds = re.findall(r"<td>(.*?)</td>", tr, re.S)
+            if nom == C_FICHE:
+                zone = " ".join(re.findall(r'<a href="([^"]*)"', tds[1] if len(tds) > 1 else ""))
+            else:
+                k = 6 if nom == C_PROD else 7
+                zone = tds[k] if len(tds) > k else ""
+            if t == titre and a == (annee or "\u2014") and any(f in zone for f in formes):
+                fuites_l += 1
+                echecs.append(f"(g) valeur coloree de {nom!r} affichee sur la ligne de {titre!r}")
+        publique = any(v in p for p in valeurs_publiees)
+        if not publique and any(f in page for f in formes):
+            fuites_p += 1
+            echecs.append(f"(g) valeur coloree de {nom!r}, publique nulle part, presente dans la page")
+    print(f"(g) cellules colorees de production, interpretes, fiche : {len(enrichies_colorees)} ; "
+          f"affichees sur leur ligne : {fuites_l} ; presentes ailleurs sans etre publiques : {fuites_p}")
     # (f) detail des series documentaires : autant d'elements que d'episodes comptes
     ecarts_d = 0
     nb_det = 0
@@ -241,10 +295,18 @@ def controler(classeur, chemin_page):
     for motif in ("<script src", "<link", "@import"):
         if motif in page.lower():
             echecs.append(f"(c) motif interdit : {motif!r}")
+    nb_liens = 0
     for url in re.finditer(r"(?i)\b(?:https?:|ftp:)?//[^\s\"'<>]*", page):
-        if url.group(0) != URL_ADMISE:
+        if not url_admise(url.group(0)):
             echecs.append(f"(c) URL non admise : {url.group(0)!r}")
-    print("(c) forme controlee")
+        elif url.group(0) != URL_ADMISE:
+            nb_liens += 1
+    for a_ in re.findall(r"<a [^>]*>", page):
+        if "href=\"https://www.cdatso.be/\"" in a_ or a_ == "<a href=\"/\">":
+            continue
+        if not re.fullmatch(r'<a href="https://[^"]+" target="_blank" rel="noopener">', a_):
+            echecs.append(f"(c) lien de forme non admise : {a_!r}")
+    print(f"(c) forme controlee ; liens de titre vers les domaines admis : {nb_liens}")
 
     # (d) identifiants
     for motif in MOTIFS_INTERDITS:
