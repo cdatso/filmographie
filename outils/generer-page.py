@@ -668,6 +668,10 @@ def ligne_html(e, i):
             titre += f'<details class="detail"><summary>D\u00e9tail</summary><ol>{items}</ol></details>'
     elif e["original"] and normaliser(e["original"]) != normaliser(e["titre"]):
         titre += f'<br><i class="orig">{html.escape(e["original"])}</i>'
+    if not e.get("serie"):
+        n_dvd = nombre_entier(e["dvd"])
+        if n_dvd:
+            titre += f'<br><span class="info">{n_dvd} DVD</span>'
     marques = []
     if e["muet"]:
         marques.append("muet")

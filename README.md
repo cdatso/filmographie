@@ -22,7 +22,7 @@ de sa ligne générique.
 
 Pour une série, les nombres de saisons et d'épisodes se lisent dans les colonnes « série : saison » et
 « série : épisode » de ses lignes ; les titres ne servent qu'à défaut (nombres écrits, codes « S1 E1 »,
-intervalles « épisodes 1-6 », parties datées). Le nombre de DVD s'affiche à la suite. Une série
+intervalles « épisodes 1-6 », parties datées). Le nombre de DVD s'affiche à la suite. Un film, un documentaire ou un court-métrage dont le nombre de DVD est renseigné le porte aussi, en petit sous son titre (« 2 DVD »). Une série
 documentaire montre aussi, sous son titre, la liste repliable de ses épisodes, parties ou
 chapitres. Une cellule de genres, de production, d'interprètes ou de fiche sur fond coloré (valeur
 pas encore relue) n'est pas publiée : la page affiche « — », ou un titre sans lien.
@@ -38,7 +38,7 @@ Sur une copie du classeur, jamais sur l'original :
 publiées dans la page (colonnes désignées par l'empreinte de leur nom, jamais nommées dans ce
 dépôt), aucune valeur d'une cellule colorée (genres, production, interprètes, fiche), un détail
 de série égal à son nombre d'épisodes (ou à sa liste de chapitres), comptes cohérents, aucune
-ressource externe, aucun lien hors du site et des domaines de fiche admis, aucun chemin local. La page n'est jamais éditée à la
+ressource externe, aucun lien hors du site et des domaines de fiche admis, aucun chemin local, aucun titre affiché qui porte encore une mention « DVD » (trois titres originaux conservés exceptés). La page n'est jamais éditée à la
 main.
 
 Prérequis : Python 3 et `openpyxl`.

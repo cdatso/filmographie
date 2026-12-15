@@ -96,6 +96,14 @@ MOTIFS_INTERDITS = (
 )
 
 
+# Mentions DVD tolerees dans un titre original affiche : celles que le proprietaire a decide de garder (listees ici, publiques).
+EXCEPTIONS_DVD = (
+    "Napol\u00e9on vu par Abel Gance (3 DVD)",
+    "New York, New York (2 DVDs)",
+    "South Pacific (Rodgers & Hammerstein) (2 DVDs)",
+)
+
+
 def texte(valeur):
     if valeur is None:
         return ""
@@ -313,6 +321,20 @@ def controler(classeur, chemin_page):
         if motif in page:
             echecs.append(f"(d) motif interdit dans la page : {motif!r}")
     print("(d) identifiants controles")
+
+    # (h) titres : plus aucune mention DVD dans un titre ni dans un titre original affiche, hors EXCEPTIONS_DVD
+    reste = []
+    for tr in re.findall(r"<tr data-i=.*?</tr>", page, re.S):
+        tds = re.findall(r"<td>(.*?)</td>", tr, re.S)
+        if len(tds) < 2:
+            continue
+        titre = html.unescape(re.sub(r"<[^>]+>", "", re.split(r"<br>|<details", tds[1])[0]))
+        origs = [html.unescape(x) for x in re.findall(r'<i class="orig">(.*?)</i>', tds[1], re.S)]
+        for affiche in [titre] + origs:
+            if re.search(r"\bDVD", affiche, re.I) and affiche not in EXCEPTIONS_DVD:
+                reste.append(affiche)
+                echecs.append(f"(h) mention DVD laissee dans un titre : {affiche!r}")
+    print(f"(h) titres et titres originaux affiches portant DVD, hors {len(EXCEPTIONS_DVD)} exceptions : {len(reste)}")
 
     return echecs
 
