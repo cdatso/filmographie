@@ -648,12 +648,24 @@ def cle_defaut(e):
     return (nom == "", nom, e["annee1"] is None, e["annee1"] or 0, cle_titre(e["titre"]))
 
 
+RE_MENTION_DVD = re.compile(r"\s*\(\s*(\d+)\s*DVDs?\s*\)\s*$", re.I)
+
+
+def retirer_mention_dvd(original):
+    """Titre original sans la mention (n DVD) finale, et le nombre qu'elle citait (None s'il n'y en a pas)."""
+    m = RE_MENTION_DVD.search(original or "")
+    if not m:
+        return original, None
+    return original[:m.start()].rstrip(), int(m.group(1))
+
+
 def cellule(valeur):
     return html.escape(valeur) if valeur else TIRET
 
 
 def ligne_html(e, i):
     titre = html.escape(e["titre"])
+    original, n_dvd_titre = retirer_mention_dvd(e["original"])
     if e.get("fiche") and fiche_admise(e["fiche"]):
         titre = (f'<a href="{html.escape(e["fiche"])}" target="_blank" rel="noopener">'
                  f"{titre}</a>")
@@ -670,10 +682,10 @@ def ligne_html(e, i):
         if e.get("detail"):
             items = "".join(f"<li>{html.escape(x)}</li>" for x in e["detail"])
             titre += f'<details class="detail"><summary>D\u00e9tail</summary><ol>{items}</ol></details>'
-    elif e["original"] and normaliser(e["original"]) != normaliser(e["titre"]):
-        titre += f'<br><i class="orig">{html.escape(e["original"])}</i>'
+    elif original and normaliser(original) != normaliser(e["titre"]):
+        titre += f'<br><i class="orig">{html.escape(original)}</i>'
     if not e.get("serie"):
-        n_dvd = nombre_entier(e["dvd"])
+        n_dvd = nombre_entier(e["dvd"]) or n_dvd_titre
         if n_dvd:
             titre += f'<br><span class="info">{n_dvd} DVD</span>'
     marques = []
@@ -685,7 +697,7 @@ def ligne_html(e, i):
     if marques:
         categorie += f' <span class="marque">({" / ".join(marques)})</span>'
     duree = TIRET if e.get("serie") else cellule(e["duree"])
-    recherche_titre = cle_recherche(e["titre"] + " " + e["original"])
+    recherche_titre = cle_recherche(e["titre"] + " " + original)
     attributs = (
         f' data-i="{i}"'
         f' data-sn="{html.escape(normaliser(e["nom"]))}"'

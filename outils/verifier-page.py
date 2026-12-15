@@ -96,12 +96,8 @@ MOTIFS_INTERDITS = (
 )
 
 
-# Mentions DVD tolerees dans un titre original affiche : celles que le proprietaire a decide de garder (listees ici, publiques).
-EXCEPTIONS_DVD = (
-    "Napol\u00e9on vu par Abel Gance (3 DVD)",
-    "New York, New York (2 DVDs)",
-    "South Pacific (Rodgers & Hammerstein) (2 DVDs)",
-)
+# Aucune mention DVD n'est toleree dans un titre ni dans un titre original affiche.
+EXCEPTIONS_DVD = ()
 
 
 def texte(valeur):
