@@ -61,7 +61,7 @@ COLONNES_SURVEILLEES = (
     "f24309c4817f65ca524051c328543ce063dbb04c7911f5c013d818dfba983771",
     "66ea03a2c74367408d15858062a7debe9619abcfbc2caa1f9da62736c86c3642",
 )
-C_GENRES = "genres SC"
+C_GENRES = "genres"
 LONGUEUR_MIN = 6
 URL_ADMISE = "https://www.cdatso.be/"
 DOMAINES_FICHE = ("fr.wikipedia.org", "en.wikipedia.org", "www.wikidata.org",
@@ -71,12 +71,12 @@ C_PROD, C_AVEC, C_FICHE = "Prod. / Distrib.", "r\u00f4les principaux", "fiche"
 # Les colonnes publiees (memes noms que le generateur).
 COLONNES_PUBLIEES = (
     "TITRES", "titre original", "Cat\u00e9gories", "NOM", "r\u00e9alisateur",
-    "Muet", "N/B", "dur\u00e9e (min.)", "ann\u00e9e", "genres SC",
-    "Pays d'origine", "saison", "\u00e9pisode", "nbre de DVDs",
+    "Muet", "N/B", "dur\u00e9e (min.)", "ann\u00e9e", "genres",
+    "Pays d'origine", "s\u00e9rie : saison", "s\u00e9rie : \u00e9pisode", "nbre de DVDs",
     C_PROD, C_AVEC, C_FICHE,
 )
 # Colonnes dont une cellule coloree n'est jamais publiee : sa valeur ne compte pas comme publique.
-COLORABLES = ("genres SC", C_PROD, C_AVEC, C_FICHE)
+COLORABLES = ("genres", C_PROD, C_AVEC, C_FICHE)
 
 
 def url_admise(url):
@@ -136,7 +136,7 @@ def lire_classeur(chemin):
         enrichies_colorees = []
         sures_par_ligne = set()
         chapitres = []
-        i_ep = entete.index("\u00e9pisode")
+        i_ep = entete.index("s\u00e9rie : \u00e9pisode")
         i_col = {entete.index(n): n for n in COLORABLES}
         for rangee in feuille.iter_rows(min_row=ligne_entete + 1):
             valeurs = [c.value for c in rangee]

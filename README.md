@@ -9,7 +9,7 @@ Excel tenu à la main (feuille « Films DB »). Le classeur n'est pas dans ce d�
 jamais : il porte des colonnes personnelles qui ne sont pas publiées.
 
 Le générateur ne lit que dix-sept colonnes : titre, titre original, catégorie, nom de famille du
-réalisateur, réalisateur, muet, noir et blanc, durée, année, genres, pays, saison, épisode, nombre
+réalisateur, réalisateur, muet, noir et blanc, durée, année, genres, pays, « série : saison », « série : épisode », nombre
 de DVD, production, interprètes principaux, fiche. Il retire les doublons
 stricts, regroupe les saisons et les épisodes sous le titre de leur série, et écrit une page
 autoportante : tableau lisible sans JavaScript, tri et filtres par un script écrit dans la page,
@@ -20,8 +20,8 @@ La page montre la société de production (colonne « Production ») et les inte
 Wikidata, AlloCiné ou IMDb seulement), ouvert dans un nouvel onglet. Une série montre les valeurs
 de sa ligne générique.
 
-Pour une série, les nombres de saisons et d'épisodes se lisent dans les colonnes « saison » et
-« épisode » de ses lignes ; les titres ne servent qu'à défaut (nombres écrits, codes « S1 E1 »,
+Pour une série, les nombres de saisons et d'épisodes se lisent dans les colonnes « série : saison » et
+« série : épisode » de ses lignes ; les titres ne servent qu'à défaut (nombres écrits, codes « S1 E1 »,
 intervalles « épisodes 1-6 », parties datées). Le nombre de DVD s'affiche à la suite. Une série
 documentaire montre aussi, sous son titre, la liste repliable de ses épisodes, parties ou
 chapitres. Une cellule de genres, de production, d'interprètes ou de fiche sur fond coloré (valeur
