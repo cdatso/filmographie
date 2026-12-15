@@ -405,6 +405,12 @@ def controler(classeur, chemin_page):
         echecs.append(f"(j) grands realisateurs : {e_}")
     print(f"(j) grands realisateurs : {len(lues)} sur la page, {len(attendus)} attendus, ecarts : {len(ecarts_j)}")
 
+    # (k) tableau : la barre de defilement horizontale du haut est dans la page, juste avant l'enveloppe du tableau
+    barre = '<div class="defil-haut" id="defil-haut" hidden aria-hidden="true" tabindex="-1"><div></div></div>\n<div class="table-wrap">' in page
+    if not barre:
+        echecs.append("(k) barre de defilement horizontale du haut absente")
+    print(f"(k) barre de defilement horizontale du haut : {'presente' if barre else 'ABSENTE'}")
+
     return echecs
 
 

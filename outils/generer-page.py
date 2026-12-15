@@ -793,6 +793,8 @@ main { max-width: 72rem; margin: 0 auto; }
   border: 1px solid #b8993f;
   border-radius: 2px;
 }
+.defil-haut { overflow-x: auto; overflow-y: hidden; position: sticky; top: 0; z-index: 3; height: 17px; margin: 0 0 2px; background: #faf8f4; }
+.defil-haut > div { height: 1px; }
 table { border-collapse: collapse; width: 100%; min-width: 56rem; }
 caption {
   text-align: left;
@@ -853,6 +855,7 @@ footer a { color: inherit; }
   .grands input { border-color: #5a5236; }
   .grands button.gr:hover, .grands button.gr[aria-pressed="true"] { background: #2a2a20; }
   .grands .n { color: #b8993f; }
+  .defil-haut { background: #14140f; }
   .mark { color: #b8993f; }
   caption { color: #b5b0a6; }
   tbody tr + tr { border-top: 1px solid #2a2a20; }
@@ -959,6 +962,25 @@ SCRIPT = r"""
     choixCat.value = ""; de.value = ""; a.value = "";
     filtrer();
   });
+  var enveloppe = document.querySelector(".table-wrap");
+  var barreHaut = document.getElementById("defil-haut");
+  if (enveloppe && barreHaut) {
+    var cale = barreHaut.firstElementChild;
+    var ajusterBarre = function () {
+      cale.style.width = enveloppe.scrollWidth + "px";
+      barreHaut.hidden = enveloppe.scrollWidth <= enveloppe.clientWidth + 1;
+      if (barreHaut.scrollLeft !== enveloppe.scrollLeft) { barreHaut.scrollLeft = enveloppe.scrollLeft; }
+    };
+    barreHaut.addEventListener("scroll", function () {
+      if (enveloppe.scrollLeft !== barreHaut.scrollLeft) { enveloppe.scrollLeft = barreHaut.scrollLeft; }
+    });
+    enveloppe.addEventListener("scroll", function () {
+      if (barreHaut.scrollLeft !== enveloppe.scrollLeft) { barreHaut.scrollLeft = enveloppe.scrollLeft; }
+    });
+    window.addEventListener("resize", ajusterBarre);
+    if (window.ResizeObserver) { new ResizeObserver(ajusterBarre).observe(enveloppe.querySelector("table")); }
+    ajusterBarre();
+  }
   var panneau = document.querySelector(".grands");
   if (panneau) {
     var champGr = document.getElementById("f-gr");
@@ -1034,6 +1056,7 @@ def construire_page(entrees, comptes, horodatage, grands=()):
 <span id="compteur" aria-live="polite"></span>
 <button type="button" id="effacer">Effacer les filtres</button>
 </div>
+<div class="defil-haut" id="defil-haut" hidden aria-hidden="true" tabindex="-1"><div></div></div>
 <div class="table-wrap">
 <table>
 <caption>{html.escape(legende)}</caption>
