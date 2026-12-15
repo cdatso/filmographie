@@ -43,6 +43,7 @@ import hashlib
 import html
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 import openpyxl
@@ -63,6 +64,8 @@ COLONNES_SURVEILLEES = (
 )
 C_GENRES = "genres"
 LONGUEUR_MIN = 6
+C_GRANDS = "Grands r\u00e9alisateurs"
+MIN_GRANDS = 2
 URL_ADMISE = "https://www.cdatso.be/"
 DOMAINES_FICHE = ("fr.wikipedia.org", "en.wikipedia.org", "www.wikidata.org",
                   "www.allocine.fr", "www.imdb.com")
@@ -125,7 +128,7 @@ def lire_classeur(chemin):
                 raise SystemExit(f"ERREUR: colonne publiee absente : {nom!r}")
             publiees.append(entete.index(nom))
         noms_non_publies = [n for i, n in enumerate(entete)
-                            if n and i not in publiees]
+                            if n and i not in publiees and n != C_GRANDS]
         empreintes = [hashlib.sha256(n.encode("utf-8")).hexdigest() for n in entete]
         rang = {}
         for k, e in enumerate(COLONNES_SURVEILLEES, start=1):
@@ -201,6 +204,48 @@ def lignes_de_page(page):
             titre = html.unescape(re.sub(r"<[^>]+>", "", re.split(r"<br>|<details", tds[1])[0]))
             sortie.append((titre, html.unescape(tds[2]), html.unescape(tds[4]), tr))
     return sortie
+
+
+def normaliser_alpha(t):
+    """Meme cle de tri que le generateur : sans accents ni ligatures, minuscules, tout ce qui n'est pas lettre ou chiffre en espace."""
+    t = (t or "").replace(chr(339), "oe").replace(chr(338), "Oe").replace(chr(230), "ae").replace(chr(198), "Ae")
+    t = "".join(c for c in unicodedata.normalize("NFD", t) if not unicodedata.combining(c)).lower()
+    return re.sub(r"[^0-9a-z]+", " ", t).strip()
+
+
+def compter_grands(classeur):
+    """[(realisateur, nombre de lignes cochees)] des realisateurs qui ont au moins MIN_GRANDS lignes cochees, par ordre
+    alphabetique du nom de famille (colonne NOM, le plus courant parmi leurs lignes) puis du nom complet (lecture seule)."""
+    wb = openpyxl.load_workbook(classeur, read_only=True, data_only=True)
+    try:
+        lignes = list(wb[FEUILLE].iter_rows(values_only=True))
+    finally:
+        wb.close()
+    for k, valeurs in enumerate(lignes[:LIGNES_ENTETE_MAX]):
+        noms = [texte(v) for v in valeurs]
+        if "TITRES" in noms:
+            entete, debut = noms, k + 1
+            break
+    else:
+        raise SystemExit("ERREUR: ligne d'en-tete introuvable")
+    i_t, i_r, i_g = entete.index("TITRES"), entete.index("r\u00e9alisateur"), entete.index(C_GRANDS)
+    i_n = entete.index("NOM")
+    comptes, familles = {}, {}
+    for valeurs in lignes[debut:]:
+        if len(valeurs) > max(i_t, i_r, i_g, i_n) and texte(valeurs[i_t]) and texte(valeurs[i_g]).upper() == "Y" and texte(valeurs[i_r]):
+            nom = texte(valeurs[i_r])
+            comptes[nom] = comptes.get(nom, 0) + 1
+            if texte(valeurs[i_n]):
+                vus = familles.setdefault(nom, {})
+                vus[texte(valeurs[i_n])] = vus.get(texte(valeurs[i_n]), 0) + 1
+
+    def famille(nom):
+        vus = familles.get(nom)
+        return max(vus.items(), key=lambda x: (x[1], x[0]))[0] if vus else nom
+
+    liste = [(nom, c) for nom, c in comptes.items() if c >= MIN_GRANDS]
+    liste.sort(key=lambda x: (normaliser_alpha(famille(x[0])), normaliser_alpha(x[0])))
+    return liste
 
 
 def controler(classeur, chemin_page):
@@ -346,6 +391,19 @@ def controler(classeur, chemin_page):
             vides.append(titre)
             echecs.append(f"(i) entree de serie sans realisateur, genres ni production : {titre!r}")
     print(f"(i) entrees de series sans realisateur, genres ni production : {len(vides)}")
+
+    # (j) grands realisateurs : la liste de la page est exactement celle que le classeur donne, dans l'ordre alphabetique du nom de famille
+    attendus = compter_grands(classeur)
+    lues = [(html.unescape(nom), int(n)) for nom, n in re.findall(
+        r'<li><button type="button" class="gr" data-nom="([^"]*)"><span>[^<]*</span> <span class="n">(\d+)</span></button></li>', page)]
+    ecarts_j = []
+    if dict(lues) != dict(attendus) or len(lues) != len(attendus):
+        ecarts_j.append("la liste de la page differe de celle du classeur")
+    elif lues != attendus:
+        ecarts_j.append("la liste de la page n'est pas dans l'ordre alphabetique du nom de famille")
+    for e_ in ecarts_j:
+        echecs.append(f"(j) grands realisateurs : {e_}")
+    print(f"(j) grands realisateurs : {len(lues)} sur la page, {len(attendus)} attendus, ecarts : {len(ecarts_j)}")
 
     return echecs
 

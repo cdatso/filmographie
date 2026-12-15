@@ -69,6 +69,9 @@ C_DVD = "nbre de DVDs"
 C_PROD = "Prod. / Distrib."
 C_AVEC = "r\u00f4les principaux"
 C_FICHE = "fiche"
+# Colonne lue a part (hors COLONNES) : elle ne fait pas partie des dix-sept colonnes du formulaire de saisie.
+C_GRANDS = "Grands r\u00e9alisateurs"
+MIN_GRANDS = 2
 COLONNES = (C_TITRE, C_ORIGINAL, C_CATEGORIE, C_NOM, C_REALISATEUR, C_MUET,
             C_NB, C_DUREE, C_ANNEE, C_GENRES, C_PAYS, C_SAISON, C_EPISODE,
             C_DVD, C_PROD, C_AVEC, C_FICHE)
@@ -207,6 +210,9 @@ def lire_classeur(chemin):
             if nom not in entete:
                 raise Arret(f"colonne attendue absente : {nom!r}")
             index[nom] = entete.index(nom)
+        if C_GRANDS not in entete:
+            raise Arret(f"colonne attendue absente : {C_GRANDS!r}")
+        i_grands = entete.index(C_GRANDS)
         enregistrements = []
         cellules = feuille.iter_rows(min_row=ligne_entete + 1)
         for numero, rangee in enumerate(cellules, start=ligne_entete + 1):
@@ -233,6 +239,7 @@ def lire_classeur(chemin):
                 enrichi["fiche"] = ""
             enregistrements.append({
                 "ligne": numero,
+                "grand": texte(valeurs[i_grands] if i_grands < len(valeurs) else None).upper() == "Y",
                 "titre": titre,
                 "original": texte(lire(C_ORIGINAL)),
                 "categorie": texte(lire(C_CATEGORIE)),
@@ -647,6 +654,26 @@ def famille(categorie, serie):
 
 # ---------------------------------------------------------------- page
 
+def grands_realisateurs(enregistrements):
+    """(nom, nombre de lignes cochees) des realisateurs qui ont au moins MIN_GRANDS lignes cochees, par ordre alphabetique
+    du nom de famille (colonne NOM, le plus courant parmi leurs lignes), puis du nom complet."""
+    comptes, familles = {}, {}
+    for e in enregistrements:
+        if e["grand"] and e["realisateur"]:
+            comptes[e["realisateur"]] = comptes.get(e["realisateur"], 0) + 1
+            if e["nom"]:
+                vus = familles.setdefault(e["realisateur"], {})
+                vus[e["nom"]] = vus.get(e["nom"], 0) + 1
+
+    def famille(nom):
+        vus = familles.get(nom)
+        return max(vus.items(), key=lambda x: (x[1], x[0]))[0] if vus else nom
+
+    liste = [(nom, n) for nom, n in comptes.items() if n >= MIN_GRANDS]
+    liste.sort(key=lambda x: (normaliser(famille(x[0])), normaliser(x[0])))
+    return liste
+
+
 def cle_defaut(e):
     nom = normaliser(e["nom"])
     return (nom == "", nom, e["annee1"] is None, e["annee1"] or 0, cle_titre(e["titre"]))
@@ -808,8 +835,24 @@ footer {
   color: #555555;
 }
 footer a { color: inherit; }
+.entete { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 24rem); gap: 1rem 2rem; align-items: start; }
+.grands { border: 1px solid #b8993f; border-radius: 2px; padding: 0.6rem 0.8rem; font-family: system-ui, sans-serif; font-size: 0.8rem; }
+.grands h2 { font-size: 0.85rem; font-weight: 700; letter-spacing: 0.02em; margin: 0 0 0.2rem; }
+.grands .aide { margin: 0 0 0.4rem; color: #555555; }
+.grands input { width: 100%; font: inherit; padding: 0.2rem 0.3rem; margin: 0 0 0.4rem; border: 1px solid #c9bb8f; border-radius: 2px; background: transparent; color: inherit; }
+.grands ul { list-style: none; margin: 0; padding: 0; max-height: 11rem; overflow-y: auto; }
+.grands li[hidden] { display: none; }
+.grands button.gr { display: flex; justify-content: space-between; gap: 0.6rem; width: 100%; font: inherit; text-align: left; padding: 0.15rem 0.3rem; border: 0; background: none; color: inherit; cursor: pointer; }
+.grands button.gr:hover, .grands button.gr[aria-pressed="true"] { background: #efe8d4; }
+.grands button.gr[aria-pressed="true"] { font-weight: 700; }
+.grands .n { color: #7d6629; }
+@media (max-width: 52rem) { .entete { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-color-scheme: dark) {
   body { background: #14140f; color: #f0ede6; }
+  .grands .aide { color: #b5b0a6; }
+  .grands input { border-color: #5a5236; }
+  .grands button.gr:hover, .grands button.gr[aria-pressed="true"] { background: #2a2a20; }
+  .grands .n { color: #b8993f; }
   .mark { color: #b8993f; }
   caption { color: #b5b0a6; }
   tbody tr + tr { border-top: 1px solid #2a2a20; }
@@ -916,6 +959,30 @@ SCRIPT = r"""
     choixCat.value = ""; de.value = ""; a.value = "";
     filtrer();
   });
+  var panneau = document.querySelector(".grands");
+  if (panneau) {
+    var champGr = document.getElementById("f-gr");
+    var boutonsGr = Array.prototype.slice.call(panneau.querySelectorAll("button.gr"));
+    var marquerGr = function () {
+      var v = norm(champs.r.value);
+      boutonsGr.forEach(function (b) { b.setAttribute("aria-pressed", v !== "" && norm(b.dataset.nom) === v ? "true" : "false"); });
+    };
+    boutonsGr.forEach(function (b) {
+      b.addEventListener("click", function () {
+        champs.r.value = norm(champs.r.value) === norm(b.dataset.nom) ? "" : b.dataset.nom;
+        filtrer();
+        marquerGr();
+        document.querySelector("main").scrollIntoView();
+      });
+    });
+    champs.r.addEventListener("input", marquerGr);
+    document.getElementById("effacer").addEventListener("click", marquerGr);
+    champGr.hidden = false;
+    champGr.addEventListener("input", function () {
+      var t = norm(champGr.value);
+      boutonsGr.forEach(function (b) { b.parentNode.hidden = t !== "" && norm(b.dataset.nom).indexOf(t) === -1; });
+    });
+  }
   document.querySelector(".outils").hidden = false;
   document.querySelector("tr.filtres").hidden = false;
   filtrer();
@@ -923,7 +990,7 @@ SCRIPT = r"""
 """.strip()
 
 
-def construire_page(entrees, comptes, horodatage):
+def construire_page(entrees, comptes, horodatage, grands=()):
     n = len(entrees)
     corps = "\n".join(ligne_html(e, i) for i, e in enumerate(entrees))
     f, d, c, s = comptes["F"], comptes["D"], comptes["C"], comptes["S"]
@@ -933,6 +1000,16 @@ def construire_page(entrees, comptes, horodatage):
     categories = sorted({e["categorie"] for e in entrees}, key=normaliser)
     options = "".join(f'<option value="{html.escape(x)}">{html.escape(x)}</option>'
                       for x in categories)
+    panneau = ""
+    if grands:
+        items = "".join(
+            f'<li><button type="button" class="gr" data-nom="{html.escape(nom)}"><span>{html.escape(nom)}</span> '
+            f'<span class="n">{n}</span></button></li>' for nom, n in grands)
+        panneau = ('<aside class="grands" aria-label="Grands r\u00e9alisateurs"><h2>Grands r\u00e9alisateurs</h2>'
+                   '<p class="aide">Par ordre alphab\u00e9tique du nom de famille ; nombre de films au classeur ; un clic sur un nom filtre le tableau.</p>'
+                   '<input id="f-gr" type="search" placeholder="Filtrer les r\u00e9alisateurs" '
+                   'aria-label="Filtrer la liste des grands r\u00e9alisateurs" hidden>'
+                   f'<ul>{items}</ul></aside>')
     page = f"""<!doctype html>
 <html lang="fr">
 <head>
@@ -944,10 +1021,13 @@ def construire_page(entrees, comptes, horodatage):
 </style>
 </head>
 <body>
-<header>
+<header class="entete">
+<div>
 <p class="mark"><a href="https://www.cdatso.be/">&larr; Christo Datso</a></p>
 <h1>Filmographie</h1>
 <p class="stats" id="stats">{html.escape(stats)}</p>
+</div>
+{panneau}
 </header>
 <main>
 <div class="outils" hidden>
@@ -1029,7 +1109,8 @@ def generer(classeur, sortie):
         raise Arret("entrees mal comptees")
 
     horodatage = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    page = construire_page(entrees, comptes, horodatage)
+    grands = grands_realisateurs(enregistrements)
+    page = construire_page(entrees, comptes, horodatage, grands)
     nb_tr = page.count("<tr data-i=")
     if nb_tr != n:
         raise Arret(f"{nb_tr} lignes de corps pour N = {n}")
@@ -1049,6 +1130,8 @@ def generer(classeur, sortie):
           f"{sum(1 for e in enregistrements if e['fiche_refusee'])}")
     print(f"titres en lien dans la page : {page.count(' target=' + chr(34) + '_blank' + chr(34))}")
     print(f"doublons stricts retires : {len(doublons)}")
+    print(f"grands realisateurs affiches : {len(grands)} (au moins {MIN_GRANDS} lignes cochees) ; "
+          f"lignes cochees : {sum(1 for e in enregistrements if e['grand'])}")
     for e, premiere in doublons:
         print(f"  ligne {e['ligne']} (doublon de la ligne {premiere['ligne']})")
     print(f"lignes de detail de series : {nb_details}, rattachees : {nb_rattachees}, "

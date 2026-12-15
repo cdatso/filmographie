@@ -81,8 +81,24 @@ footer {
   color: #555555;
 }
 footer a { color: inherit; }
+.entete { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16rem, 24rem); gap: 1rem 2rem; align-items: start; }
+.grands { border: 1px solid #b8993f; border-radius: 2px; padding: 0.6rem 0.8rem; font-family: system-ui, sans-serif; font-size: 0.8rem; }
+.grands h2 { font-size: 0.85rem; font-weight: 700; letter-spacing: 0.02em; margin: 0 0 0.2rem; }
+.grands .aide { margin: 0 0 0.4rem; color: #555555; }
+.grands input { width: 100%; font: inherit; padding: 0.2rem 0.3rem; margin: 0 0 0.4rem; border: 1px solid #c9bb8f; border-radius: 2px; background: transparent; color: inherit; }
+.grands ul { list-style: none; margin: 0; padding: 0; max-height: 11rem; overflow-y: auto; }
+.grands li[hidden] { display: none; }
+.grands button.gr { display: flex; justify-content: space-between; gap: 0.6rem; width: 100%; font: inherit; text-align: left; padding: 0.15rem 0.3rem; border: 0; background: none; color: inherit; cursor: pointer; }
+.grands button.gr:hover, .grands button.gr[aria-pressed="true"] { background: #efe8d4; }
+.grands button.gr[aria-pressed="true"] { font-weight: 700; }
+.grands .n { color: #7d6629; }
+@media (max-width: 52rem) { .entete { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-color-scheme: dark) {
   body { background: #14140f; color: #f0ede6; }
+  .grands .aide { color: #b5b0a6; }
+  .grands input { border-color: #5a5236; }
+  .grands button.gr:hover, .grands button.gr[aria-pressed="true"] { background: #2a2a20; }
+  .grands .n { color: #b8993f; }
   .mark { color: #b8993f; }
   caption { color: #b5b0a6; }
   tbody tr + tr { border-top: 1px solid #2a2a20; }
@@ -94,10 +110,13 @@ footer a { color: inherit; }
 </style>
 </head>
 <body>
-<header>
+<header class="entete">
+<div>
 <p class="mark"><a href="https://www.cdatso.be/">&larr; Christo Datso</a></p>
 <h1>Filmographie</h1>
 <p class="stats" id="stats">2092 entrées, dont 1809 films, 148 documentaires, 97 courts-métrages, 38 séries</p>
+</div>
+<aside class="grands" aria-label="Grands réalisateurs"><h2>Grands réalisateurs</h2><p class="aide">Par ordre alphabétique du nom de famille ; nombre de films au classeur ; un clic sur un nom filtre le tableau.</p><input id="f-gr" type="search" placeholder="Filtrer les réalisateurs" aria-label="Filtrer la liste des grands réalisateurs" hidden><ul><li><button type="button" class="gr" data-nom="Woody Allen"><span>Woody Allen</span> <span class="n">7</span></button></li><li><button type="button" class="gr" data-nom="Michelangelo Antonioni"><span>Michelangelo Antonioni</span> <span class="n">4</span></button></li><li><button type="button" class="gr" data-nom="Ingmar Bergman"><span>Ingmar Bergman</span> <span class="n">16</span></button></li><li><button type="button" class="gr" data-nom="Francis Ford Coppola"><span>Francis Ford Coppola</span> <span class="n">9</span></button></li><li><button type="button" class="gr" data-nom="Carl Theodor Dreyer"><span>Carl Theodor Dreyer</span> <span class="n">2</span></button></li><li><button type="button" class="gr" data-nom="Sergueï Eisenstein"><span>Sergueï Eisenstein</span> <span class="n">8</span></button></li><li><button type="button" class="gr" data-nom="Rainer Werner Fassbinder"><span>Rainer Werner Fassbinder</span> <span class="n">11</span></button></li><li><button type="button" class="gr" data-nom="John Ford"><span>John Ford</span> <span class="n">12</span></button></li><li><button type="button" class="gr" data-nom="Abel Gance"><span>Abel Gance</span> <span class="n">2</span></button></li><li><button type="button" class="gr" data-nom="Jean-Luc Godard"><span>Jean-Luc Godard</span> <span class="n">6</span></button></li><li><button type="button" class="gr" data-nom="David Wark Griffith"><span>David Wark Griffith</span> <span class="n">6</span></button></li><li><button type="button" class="gr" data-nom="Werner Herzog"><span>Werner Herzog</span> <span class="n">6</span></button></li><li><button type="button" class="gr" data-nom="Alfred Hitchcock"><span>Alfred Hitchcock</span> <span class="n">20</span></button></li><li><button type="button" class="gr" data-nom="Joris Ivens"><span>Joris Ivens</span> <span class="n">10</span></button></li><li><button type="button" class="gr" data-nom="Jim Jarmusch"><span>Jim Jarmusch</span> <span class="n">5</span></button></li><li><button type="button" class="gr" data-nom="Mikhail Kalatozov"><span>Mikhail Kalatozov</span> <span class="n">3</span></button></li><li><button type="button" class="gr" data-nom="Stanley Kubrick"><span>Stanley Kubrick</span> <span class="n">8</span></button></li><li><button type="button" class="gr" data-nom="Akira Kurosawa"><span>Akira Kurosawa</span> <span class="n">8</span></button></li><li><button type="button" class="gr" data-nom="Fritz Lang"><span>Fritz Lang</span> <span class="n">10</span></button></li><li><button type="button" class="gr" data-nom="Anthony Mann"><span>Anthony Mann</span> <span class="n">7</span></button></li><li><button type="button" class="gr" data-nom="Chris Marker"><span>Chris Marker</span> <span class="n">5</span></button></li><li><button type="button" class="gr" data-nom="Georges Méliès"><span>Georges Méliès</span> <span class="n">3</span></button></li><li><button type="button" class="gr" data-nom="Jean-Pierre Melville"><span>Jean-Pierre Melville</span> <span class="n">6</span></button></li><li><button type="button" class="gr" data-nom="Friedrich Wilhelm Murnau"><span>Friedrich Wilhelm Murnau</span> <span class="n">3</span></button></li><li><button type="button" class="gr" data-nom="Christopher Nolan"><span>Christopher Nolan</span> <span class="n">8</span></button></li><li><button type="button" class="gr" data-nom="Yasujirô Ozu"><span>Yasujirô Ozu</span> <span class="n">7</span></button></li><li><button type="button" class="gr" data-nom="Jean Renoir"><span>Jean Renoir</span> <span class="n">11</span></button></li><li><button type="button" class="gr" data-nom="Alain Resnais"><span>Alain Resnais</span> <span class="n">10</span></button></li><li><button type="button" class="gr" data-nom="Leni Riefenstahl"><span>Leni Riefenstahl</span> <span class="n">4</span></button></li><li><button type="button" class="gr" data-nom="Roberto Rossellini"><span>Roberto Rossellini</span> <span class="n">8</span></button></li><li><button type="button" class="gr" data-nom="Martin Scorsese"><span>Martin Scorsese</span> <span class="n">15</span></button></li><li><button type="button" class="gr" data-nom="Steven Spielberg"><span>Steven Spielberg</span> <span class="n">27</span></button></li><li><button type="button" class="gr" data-nom="Andreï Tarkovski"><span>Andreï Tarkovski</span> <span class="n">8</span></button></li><li><button type="button" class="gr" data-nom="Agnès Varda"><span>Agnès Varda</span> <span class="n">7</span></button></li><li><button type="button" class="gr" data-nom="Dziga Vertov"><span>Dziga Vertov</span> <span class="n">5</span></button></li><li><button type="button" class="gr" data-nom="Lars von Trier"><span>Lars von Trier</span> <span class="n">7</span></button></li><li><button type="button" class="gr" data-nom="Andrzej Wajda"><span>Andrzej Wajda</span> <span class="n">5</span></button></li><li><button type="button" class="gr" data-nom="Peter Watkins"><span>Peter Watkins</span> <span class="n">5</span></button></li><li><button type="button" class="gr" data-nom="Orson Welles"><span>Orson Welles</span> <span class="n">26</span></button></li><li><button type="button" class="gr" data-nom="Wim Wenders"><span>Wim Wenders</span> <span class="n">13</span></button></li></ul></aside>
 </header>
 <main>
 <div class="outils" hidden>
@@ -106,7 +125,7 @@ footer a { color: inherit; }
 </div>
 <div class="table-wrap">
 <table>
-<caption>généré le 2026-12-15 12:48:52 depuis le classeur — 2092 entrées</caption>
+<caption>généré le 2026-12-15 13:10:50 depuis le classeur — 2092 entrées</caption>
 <thead>
 <tr>
 <th scope="col" data-tri="r" aria-sort="ascending"><button type="button" class="tri">Réalisateur</button></th>
@@ -2331,6 +2350,30 @@ Taurus (video)</td><td>Bernhard Minetti, Leni Riefenstahl</td><td>Film <span cla
     choixCat.value = ""; de.value = ""; a.value = "";
     filtrer();
   });
+  var panneau = document.querySelector(".grands");
+  if (panneau) {
+    var champGr = document.getElementById("f-gr");
+    var boutonsGr = Array.prototype.slice.call(panneau.querySelectorAll("button.gr"));
+    var marquerGr = function () {
+      var v = norm(champs.r.value);
+      boutonsGr.forEach(function (b) { b.setAttribute("aria-pressed", v !== "" && norm(b.dataset.nom) === v ? "true" : "false"); });
+    };
+    boutonsGr.forEach(function (b) {
+      b.addEventListener("click", function () {
+        champs.r.value = norm(champs.r.value) === norm(b.dataset.nom) ? "" : b.dataset.nom;
+        filtrer();
+        marquerGr();
+        document.querySelector("main").scrollIntoView();
+      });
+    });
+    champs.r.addEventListener("input", marquerGr);
+    document.getElementById("effacer").addEventListener("click", marquerGr);
+    champGr.hidden = false;
+    champGr.addEventListener("input", function () {
+      var t = norm(champGr.value);
+      boutonsGr.forEach(function (b) { b.parentNode.hidden = t !== "" && norm(b.dataset.nom).indexOf(t) === -1; });
+    });
+  }
   document.querySelector(".outils").hidden = false;
   document.querySelector("tr.filtres").hidden = false;
   filtrer();

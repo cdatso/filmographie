@@ -21,6 +21,11 @@ Wikidata, AlloCiné ou IMDb seulement), ouvert dans un nouvel onglet. Une série
 de sa ligne générique ; sans ligne générique, elle montre la valeur unique de ses lignes
 (production, interprètes, fiche, genres, réalisateur).
 
+En tête de page, le panneau « Grands réalisateurs » liste, par ordre alphabétique du nom de famille,
+les réalisateurs qui ont au moins deux lignes cochées dans la colonne du même nom du classeur, avec leur
+nombre de lignes cochées ; un clic sur un nom filtre la colonne Réalisateur du tableau. Seuls les noms
+et ces nombres sont publiés.
+
 Pour une série, les nombres de saisons et d'épisodes se lisent dans les colonnes « série : saison » et
 « série : épisode » de ses lignes ; les titres ne servent qu'à défaut (nombres écrits, codes « S1 E1 »,
 intervalles « épisodes 1-6 », parties datées). Le nombre de DVD s'affiche à la suite. Un film, un documentaire ou un court-métrage dont le nombre de DVD est renseigné le porte aussi, en petit sous son titre (« 2 DVD »). À défaut, le nombre cité entre parenthèses à la fin du titre original est utilisé et la mention n'est pas affichée. Une série
@@ -39,7 +44,7 @@ Sur une copie du classeur, jamais sur l'original :
 publiées dans la page (colonnes désignées par l'empreinte de leur nom, jamais nommées dans ce
 dépôt), aucune valeur d'une cellule colorée (genres, production, interprètes, fiche), un détail
 de série égal à son nombre d'épisodes (ou à sa liste de chapitres), comptes cohérents, aucune
-ressource externe, aucun lien hors du site et des domaines de fiche admis, aucun chemin local, aucun titre affiché qui porte encore une mention « DVD », aucune entrée de série sans réalisateur, sans genres ni production à la fois. La page n'est jamais éditée à la
+ressource externe, aucun lien hors du site et des domaines de fiche admis, aucun chemin local, aucun titre affiché qui porte encore une mention « DVD », aucune entrée de série sans réalisateur, sans genres ni production à la fois, une liste des grands réalisateurs identique à celle du classeur. La page n'est jamais éditée à la
 main.
 
 Prérequis : Python 3 et `openpyxl`.
