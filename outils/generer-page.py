@@ -86,7 +86,7 @@ DETAILS = {"S\u00e9rie (saison)", "S\u00e9rie (\u00e9pisode)",
 FAMILLE_FILMS = {"Film", "Long-m\u00e9trage d'animation", "T\u00e9l\u00e9film",
                  "Film DTV (direct-to-video)", "Moyen-m\u00e9trage",
                  "Th\u00e9\u00e2tre film\u00e9"}
-FAMILLE_DOCS = {"Documentaire", "Documentaire TV", "Documentaire musical"}
+FAMILLE_DOCS = {"Documentaire", "Documentaire TV", "Documentaire musical", "Emission TV"}
 FAMILLE_COURTS = {"Court-m\u00e9trage", "Court-m\u00e9trage documentaire",
                   "Court-m\u00e9trage d'animation"}
 
@@ -344,8 +344,12 @@ def regrouper_series(enregistrements):
         for autre in listes[1:]:
             k = min(k, prefixe_commun(listes[0], autre))
         categorie = MINI_SERIE if any(m["categorie"] == MINI_SERIE for m in membres) else SERIE
-        series.append({"titre": titre_de_groupe(membres[0], k), "base": None,
-                       "lignes": membres, "categorie": categorie, "groupe": True})
+        titre_groupe = titre_de_groupe(membres[0], k)
+        # Une ligne dont le titre egale celui du groupe, rangee dans une categorie de detail, est la ligne d'ensemble du groupe.
+        ensemble = [m for m in membres if normaliser(m["titre"]) == normaliser(titre_groupe)]
+        base = ensemble[0] if len(ensemble) == 1 and len(membres) > 1 else None
+        series.append({"titre": titre_groupe, "base": base,
+                       "lignes": [m for m in membres if m is not base], "categorie": categorie, "groupe": True})
     nb_rattachees = sum(len(s["lignes"]) for s in series if not s["groupe"])
     return autres, series, nb_rattachees, non_rattaches
 

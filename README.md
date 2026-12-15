@@ -38,7 +38,7 @@ Sur une copie du classeur, jamais sur l'original :
 publiées dans la page (colonnes désignées par l'empreinte de leur nom, jamais nommées dans ce
 dépôt), aucune valeur d'une cellule colorée (genres, production, interprètes, fiche), un détail
 de série égal à son nombre d'épisodes (ou à sa liste de chapitres), comptes cohérents, aucune
-ressource externe, aucun lien hors du site et des domaines de fiche admis, aucun chemin local, aucun titre affiché qui porte encore une mention « DVD » (trois titres originaux conservés exceptés). La page n'est jamais éditée à la
+ressource externe, aucun lien hors du site et des domaines de fiche admis, aucun chemin local, aucun titre affiché qui porte encore une mention « DVD » (trois titres originaux conservés exceptés), aucune entrée de série sans réalisateur, sans genres ni production à la fois. La page n'est jamais éditée à la
 main.
 
 Prérequis : Python 3 et `openpyxl`.

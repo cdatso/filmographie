@@ -336,6 +336,21 @@ def controler(classeur, chemin_page):
                 echecs.append(f"(h) mention DVD laissee dans un titre : {affiche!r}")
     print(f"(h) titres et titres originaux affiches portant DVD, hors {len(EXCEPTIONS_DVD)} exceptions : {len(reste)}")
 
+    # (i) series : une entree de serie ne s'affiche jamais sans realisateur, sans genres et sans production a la fois
+    tiret = chr(8212)
+    serie, mini = "S" + chr(233) + "rie", "Mini-s" + chr(233) + "rie"
+    vides = []
+    for tr in re.findall(r"<tr data-i=.*?</tr>", page, re.S):
+        tds = re.findall(r"<td>(.*?)</td>", tr, re.S)
+        if len(tds) < 9:
+            continue
+        categorie = html.unescape(re.sub(r"<[^>]+>", "", tds[8])).strip()
+        if (categorie.startswith(serie) or categorie.startswith(mini)) and all(tds[i] == tiret for i in (0, 4, 6)):
+            titre = html.unescape(re.sub(r"<[^>]+>", "", re.split(r"<br>|<details", tds[1])[0]))
+            vides.append(titre)
+            echecs.append(f"(i) entree de serie sans realisateur, genres ni production : {titre!r}")
+    print(f"(i) entrees de series sans realisateur, genres ni production : {len(vides)}")
+
     return echecs
 
 
