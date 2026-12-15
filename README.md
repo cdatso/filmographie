@@ -18,7 +18,8 @@ aucune ressource externe.
 La page montre la société de production (colonne « Production ») et les interprètes principaux
 (colonne « Avec »), chacun avec son filtre ; le titre est un lien vers la fiche du film (Wikipédia,
 Wikidata, AlloCiné ou IMDb seulement), ouvert dans un nouvel onglet. Une série montre les valeurs
-de sa ligne générique.
+de sa ligne générique ; sans ligne générique, elle montre la valeur unique de ses lignes
+(production, interprètes, fiche, genres, réalisateur).
 
 Pour une série, les nombres de saisons et d'épisodes se lisent dans les colonnes « série : saison » et
 « série : épisode » de ses lignes ; les titres ne servent qu'à défaut (nombres écrits, codes « S1 E1 »,

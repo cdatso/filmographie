@@ -80,6 +80,7 @@ DOMAINES_FICHE = ("fr.wikipedia.org", "en.wikipedia.org", "www.wikidata.org",
 SERIE = "S\u00e9rie"
 SERIE_DOC = "S\u00e9rie documentaire"
 MINI_SERIE = "Mini-s\u00e9rie"
+DOC_TV = "S\u00e9rie documentaire TV"
 GENERIQUES = {SERIE, SERIE_DOC}
 DETAILS = {"S\u00e9rie (saison)", "S\u00e9rie (\u00e9pisode)",
            "S\u00e9rie documentaire TV", MINI_SERIE}
@@ -344,6 +345,9 @@ def regrouper_series(enregistrements):
         for autre in listes[1:]:
             k = min(k, prefixe_commun(listes[0], autre))
         categorie = MINI_SERIE if any(m["categorie"] == MINI_SERIE for m in membres) else SERIE
+        # Un groupe dont toutes les lignes sont des series documentaires TV est une serie documentaire (detail replie).
+        if categorie == SERIE and all(m["categorie"] == DOC_TV for m in membres):
+            categorie = SERIE_DOC
         titre_groupe = titre_de_groupe(membres[0], k)
         # Une ligne dont le titre egale celui du groupe, rangee dans une categorie de detail, est la ligne d'ensemble du groupe.
         ensemble = [m for m in membres if normaliser(m["titre"]) == normaliser(titre_groupe)]
@@ -619,11 +623,11 @@ def decrire_serie(s):
         "desaccords": desaccords,
         "dvd": dvd_serie(base, lignes),
         # Production, interpretes et fiche : ceux de la ligne generique seulement.
-        "prod": base["prod"] if base else "",
-        "avec": base["avec"] if base else "",
-        "fiche": base["fiche"] if base else "",
-        "documentaire": bool(base) and base["categorie"] == SERIE_DOC,
-        "detail": detail_serie(s) if base and base["categorie"] == SERIE_DOC and lignes else [],
+        "prod": base["prod"] if base else champ("prod"),
+        "avec": base["avec"] if base else champ("avec"),
+        "fiche": base["fiche"] if base else champ("fiche"),
+        "documentaire": s["categorie"] == SERIE_DOC,
+        "detail": detail_serie(s) if s["categorie"] == SERIE_DOC and lignes else [],
     }
 
 
