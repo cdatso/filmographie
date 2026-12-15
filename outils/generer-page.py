@@ -11,7 +11,9 @@ un index.html autoportant : tableau HTML lisible sans JavaScript, tri et filtres
 par un script ecrit dans la page, aucune ressource externe.
 
 Seules dix-sept colonnes sont lues, reperees par leur nom (COLONNES
-ci-dessous). Aucune autre colonne n'est lue.
+ci-dessous), plus, lues a part (hors COLONNES), la colonne des grands realisateurs et les quatre colonnes de
+visionnage (date de derniere vision, in LIB, canal de premiere vision, canal de last time). Aucune autre colonne
+n'est lue.
 
 Production, interpretes et fiche : une cellule sur fond colore (valeur
 douteuse, non relue) n'est jamais publiee (la page affiche un tiret, ou un
@@ -43,7 +45,7 @@ import os
 import re
 import sys
 import unicodedata
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import openpyxl
@@ -72,6 +74,13 @@ C_FICHE = "fiche"
 # Colonne lue a part (hors COLONNES) : elle ne fait pas partie des dix-sept colonnes du formulaire de saisie.
 C_GRANDS = "Grands r\u00e9alisateurs"
 MIN_GRANDS = 2
+# Colonnes de visionnage, lues a part (hors COLONNES) : date de derniere vision, in LIB, canal de premiere vision
+# (reperee par son prefixe : une seule colonne doit le porter) et canal de last time.
+C_DATE = "date (dernier visionage)"
+C_INLIB = "in LIB ?"
+C_CANAL_1 = "canal (1"
+C_CANAL_L = "canal (last time)"
+NB_CANAUX = 5
 COLONNES = (C_TITRE, C_ORIGINAL, C_CATEGORIE, C_NOM, C_REALISATEUR, C_MUET,
             C_NB, C_DUREE, C_ANNEE, C_GENRES, C_PAYS, C_SAISON, C_EPISODE,
             C_DVD, C_PROD, C_AVEC, C_FICHE)
@@ -190,6 +199,17 @@ def fiche_admise(adresse):
     return bool(m) and m.group(1).lower() in DOMAINES_FICHE
 
 
+def lire_date(valeur, numero):
+    """Date d'une cellule de visionnage : une vraie date (heure ignoree) ; None si la cellule est vide ; toute autre forme arrete."""
+    if valeur is None or texte(valeur) == "":
+        return None
+    if isinstance(valeur, datetime):
+        return valeur.date()
+    if isinstance(valeur, date):
+        return valeur
+    raise Arret(f"date de visionnage illisible a la ligne {numero}")
+
+
 def lire_classeur(chemin):
     classeur = openpyxl.load_workbook(chemin, read_only=True, data_only=True)
     try:
@@ -213,6 +233,15 @@ def lire_classeur(chemin):
         if C_GRANDS not in entete:
             raise Arret(f"colonne attendue absente : {C_GRANDS!r}")
         i_grands = entete.index(C_GRANDS)
+        i_vues = {}
+        for cle, nom in (("date", C_DATE), ("inlib", C_INLIB), ("canallast", C_CANAL_L)):
+            if entete.count(nom) != 1:
+                raise Arret(f"colonne attendue absente ou en double : {nom!r}")
+            i_vues[cle] = entete.index(nom)
+        premiers = [k for k, nom in enumerate(entete) if nom.startswith(C_CANAL_1)]
+        if len(premiers) != 1:
+            raise Arret(f"colonne du canal de premiere vision absente ou en double : {len(premiers)}")
+        i_vues["canal1"] = premiers[0]
         enregistrements = []
         cellules = feuille.iter_rows(min_row=ligne_entete + 1)
         for numero, rangee in enumerate(cellules, start=ligne_entete + 1):
@@ -237,8 +266,18 @@ def lire_classeur(chemin):
             fiche_refusee = bool(enrichi["fiche"]) and not fiche_admise(enrichi["fiche"])
             if fiche_refusee:
                 enrichi["fiche"] = ""
+            def vue(cle):
+                i = i_vues[cle]
+                return valeurs[i] if i < len(valeurs) else None
+            canal1, canal_dernier = texte(vue("canal1")), texte(vue("canallast"))
             enregistrements.append({
                 "ligne": numero,
+                "vue": lire_date(vue("date"), numero),
+                "inlib": texte(vue("inlib")),
+                "canal1": canal1,
+                "canallast": canal_dernier,
+                # Canal combine : celui de la derniere vision quand il y en a un, sinon celui de la premiere.
+                "canal": canal_dernier or canal1,
                 "grand": texte(valeurs[i_grands] if i_grands < len(valeurs) else None).upper() == "Y",
                 "titre": titre,
                 "original": texte(lire(C_ORIGINAL)),
@@ -608,6 +647,7 @@ def decrire_serie(s):
         return ""
 
     premiere = base if base else lignes[0]
+    dates = [e["vue"] for e in toutes if e["vue"]]
     return {
         "titre": titre_gen,
         "original": "",
@@ -633,6 +673,10 @@ def decrire_serie(s):
         "prod": base["prod"] if base else champ("prod"),
         "avec": base["avec"] if base else champ("avec"),
         "fiche": base["fiche"] if base else champ("fiche"),
+        # Visionnage : la date la plus recente des lignes ; in LIB et canal comme la production (ligne generique, sinon valeur unique).
+        "vue": max(dates) if dates else None,
+        "inlib": champ("inlib"),
+        "canal": champ("canal"),
         "documentaire": s["categorie"] == SERIE_DOC,
         "detail": detail_serie(s) if s["categorie"] == SERIE_DOC and lignes else [],
     }
@@ -672,6 +716,26 @@ def grands_realisateurs(enregistrements):
     liste = [(nom, n) for nom, n in comptes.items() if n >= MIN_GRANDS]
     liste.sort(key=lambda x: (normaliser(famille(x[0])), normaliser(x[0])))
     return liste
+
+
+def etiquettes(valeurs):
+    """Pour chaque ecriture (cle normalisee : casse et accents ignores), la graphie la plus frequente du classeur."""
+    comptes = {}
+    for v in valeurs:
+        if v and normaliser(v):
+            c = comptes.setdefault(normaliser(v), {})
+            c[v] = c.get(v, 0) + 1
+    return {k: max(c.items(), key=lambda x: (x[1], x[0]))[0] for k, c in comptes.items()}
+
+
+def vues_par_canal(entrees):
+    """Les NB_CANAUX canaux les plus frequents de la colonne Canal de la page : [(canal, nombre d'entrees)], les egalites par ordre alphabetique."""
+    comptes = {}
+    for e in entrees:
+        if e["canal"]:
+            comptes[e["canal"]] = comptes.get(e["canal"], 0) + 1
+    liste = sorted(comptes.items(), key=lambda x: (-x[1], normaliser(x[0]), x[0]))
+    return liste[:NB_CANAUX]
 
 
 def cle_defaut(e):
@@ -729,6 +793,8 @@ def ligne_html(e, i):
         categorie += f' <span class="marque">({" / ".join(marques)})</span>'
     duree = TIRET if e.get("serie") else cellule(e["duree"])
     recherche_titre = cle_recherche(e["titre"] + " " + original)
+    vue = e["vue"].strftime("%d/%m/%Y") if e.get("vue") else ""
+    vue_iso = e["vue"].isoformat() if e.get("vue") else ""
     attributs = (
         f' data-i="{i}"'
         f' data-sn="{html.escape(normaliser(e["nom"]))}"'
@@ -742,6 +808,12 @@ def ligne_html(e, i):
         f' data-p="{html.escape(cle_recherche(e["pays"]))}"'
         f' data-pr="{html.escape(cle_recherche(e["prod"]))}"'
         f' data-av="{html.escape(cle_recherche(e["avec"]))}"'
+        f' data-dv="{vue}"'
+        f' data-dt="{vue_iso}"'
+        f' data-l="{html.escape(e["inlib"])}"'
+        f' data-ln="{html.escape(normaliser(e["inlib"]))}"'
+        f' data-k="{html.escape(e["canal"])}"'
+        f' data-kn="{html.escape(normaliser(e["canal"]))}"'
     )
     return (
         f"<tr{attributs}>"
@@ -754,6 +826,9 @@ def ligne_html(e, i):
         f"<td>{cellule(e['prod'])}</td>"
         f"<td>{cellule(e['avec'])}</td>"
         f"<td>{categorie}</td>"
+        f"<td>{cellule(vue)}</td>"
+        f"<td>{cellule(e['inlib'])}</td>"
+        f"<td>{cellule(e['canal'])}</td>"
         "</tr>"
     )
 
@@ -848,6 +923,11 @@ footer a { color: inherit; }
 .grands button.gr:hover, .grands button.gr[aria-pressed="true"] { background: #efe8d4; }
 .grands button.gr[aria-pressed="true"] { font-weight: 700; }
 .grands .n { color: #7d6629; }
+table.vues { width: 17rem; max-width: 100%; min-width: 0; margin: 0.8rem 0 0; font-family: system-ui, sans-serif; font-size: 0.8rem; border: 1px solid #b8993f; border-radius: 2px; }
+table.vues caption { padding: 0.35rem 0.6rem; font-size: 0.8rem; font-weight: 700; color: inherit; }
+table.vues caption .info { font-weight: 400; }
+table.vues th, table.vues td { padding: 0.15rem 0.6rem; }
+table.vues .n { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 52rem) { .entete { grid-template-columns: minmax(0, 1fr); } }
 @media (prefers-color-scheme: dark) {
   body { background: #14140f; color: #f0ede6; }
@@ -868,7 +948,7 @@ footer a { color: inherit; }
 
 SCRIPT = r"""
 (function () {
-  var corps = document.querySelector("tbody");
+  var corps = document.querySelector(".table-wrap tbody");
   var lignes = Array.prototype.slice.call(corps.rows);
   var total = lignes.length;
   var compteur = document.getElementById("compteur");
@@ -886,6 +966,9 @@ SCRIPT = r"""
     if (col === "r") { return [d.sn, num(d.y), d.st]; }
     if (col === "t") { return [d.st]; }
     if (col === "a") { return [num(d.y)]; }
+    if (col === "v") { return [d.dt, d.st]; }
+    if (col === "l") { return [d.ln, d.st]; }
+    if (col === "k") { return [d.kn, d.st]; }
     return [d.sc];
   }
   function comparer(a, b, sens) {
@@ -920,7 +1003,7 @@ SCRIPT = r"""
   entetes.forEach(function (th) {
     th.querySelector("button").addEventListener("click", function () {
       if (etat.col === th.dataset.tri) { etat.sens = -etat.sens; }
-      else { etat.col = th.dataset.tri; etat.sens = 1; }
+      else { etat.col = th.dataset.tri; etat.sens = th.dataset.tri === "v" ? -1 : 1; }
       trier();
     });
   });
@@ -928,14 +1011,16 @@ SCRIPT = r"""
   var champs = {
     r: document.getElementById("f-r"), t: document.getElementById("f-t"),
     g: document.getElementById("f-g"), p: document.getElementById("f-p"),
-    pr: document.getElementById("f-pr"), av: document.getElementById("f-av")
+    pr: document.getElementById("f-pr"), av: document.getElementById("f-av"),
+    dv: document.getElementById("f-dv")
   };
   var choixCat = document.getElementById("f-c");
+  var choixLib = document.getElementById("f-l"), choixCan = document.getElementById("f-k");
   var de = document.getElementById("f-de"), a = document.getElementById("f-a");
   function filtrer() {
     var textes = {};
     Object.keys(champs).forEach(function (k) { textes[k] = norm(champs[k].value); });
-    var cat = choixCat.value;
+    var cat = choixCat.value, lib = choixLib.value, can = choixCan.value;
     var min = de.value.trim() === "" ? null : parseInt(de.value, 10);
     var max = a.value.trim() === "" ? null : parseInt(a.value, 10);
     var vus = 0;
@@ -945,6 +1030,8 @@ SCRIPT = r"""
         if (ok && textes[k] !== "" && d[k].indexOf(textes[k]) === -1) { ok = false; }
       });
       if (ok && cat !== "" && d.c !== cat) { ok = false; }
+      if (ok && lib !== "" && d.l !== lib) { ok = false; }
+      if (ok && can !== "" && d.k !== can) { ok = false; }
       var y = num(d.y);
       if (ok && min !== null && !isNaN(min) && (y === null || y < min)) { ok = false; }
       if (ok && max !== null && !isNaN(max) && (y === null || y > max)) { ok = false; }
@@ -955,11 +1042,14 @@ SCRIPT = r"""
   }
   Object.keys(champs).forEach(function (k) { champs[k].addEventListener("input", filtrer); });
   choixCat.addEventListener("change", filtrer);
+  choixLib.addEventListener("change", filtrer);
+  choixCan.addEventListener("change", filtrer);
   de.addEventListener("input", filtrer);
   a.addEventListener("input", filtrer);
   document.getElementById("effacer").addEventListener("click", function () {
     Object.keys(champs).forEach(function (k) { champs[k].value = ""; });
     choixCat.value = ""; de.value = ""; a.value = "";
+    choixLib.value = ""; choixCan.value = "";
     filtrer();
   });
   var enveloppe = document.querySelector(".table-wrap");
@@ -1012,7 +1102,7 @@ SCRIPT = r"""
 """.strip()
 
 
-def construire_page(entrees, comptes, horodatage, grands=()):
+def construire_page(entrees, comptes, horodatage, grands=(), vues=()):
     n = len(entrees)
     corps = "\n".join(ligne_html(e, i) for i, e in enumerate(entrees))
     f, d, c, s = comptes["F"], comptes["D"], comptes["C"], comptes["S"]
@@ -1022,6 +1112,16 @@ def construire_page(entrees, comptes, horodatage, grands=()):
     categories = sorted({e["categorie"] for e in entrees}, key=normaliser)
     options = "".join(f'<option value="{html.escape(x)}">{html.escape(x)}</option>'
                       for x in categories)
+    options_l = "".join(f'<option value="{html.escape(x)}">{html.escape(x)}</option>'
+                         for x in sorted({e["inlib"] for e in entrees if e["inlib"]}, key=normaliser))
+    options_k = "".join(f'<option value="{html.escape(x)}">{html.escape(x)}</option>'
+                         for x in sorted({e["canal"] for e in entrees if e["canal"]}, key=normaliser))
+    vues_html = ""
+    if vues:
+        lignes_v = "".join(f'<tr><td>{html.escape(c)}</td><td class="n">{k}</td></tr>' for c, k in vues)
+        vues_html = ('<table class="vues" id="vues"><caption>Vues par canal : les cinq premiers<br>'
+                     '<span class="info">Une entr\u00e9e compte une vue, au canal de sa derni\u00e8re vision, sinon de la premi\u00e8re.</span></caption>'
+                     '<tr><th scope="col">Canal</th><th scope="col" class="n">Vues</th></tr>' + lignes_v + '</table>')
     panneau = ""
     if grands:
         items = "".join(
@@ -1048,6 +1148,7 @@ def construire_page(entrees, comptes, horodatage, grands=()):
 <p class="mark"><a href="https://www.cdatso.be/">&larr; Christo Datso</a></p>
 <h1>Filmographie</h1>
 <p class="stats" id="stats">{html.escape(stats)}</p>
+{vues_html}
 </div>
 {panneau}
 </header>
@@ -1071,6 +1172,9 @@ def construire_page(entrees, comptes, horodatage, grands=()):
 <th scope="col">Production</th>
 <th scope="col">Avec</th>
 <th scope="col" data-tri="c" aria-sort="none"><button type="button" class="tri">Cat\u00e9gorie</button></th>
+<th scope="col" data-tri="v" aria-sort="none"><button type="button" class="tri">Derni\u00e8re vision</button></th>
+<th scope="col" data-tri="l" aria-sort="none"><button type="button" class="tri">In LIB</button></th>
+<th scope="col" data-tri="k" aria-sort="none"><button type="button" class="tri">Canal</button></th>
 </tr>
 <tr class="filtres" hidden>
 <th><input id="f-r" type="search" aria-label="Filtrer par r\u00e9alisateur"></th>
@@ -1082,6 +1186,9 @@ def construire_page(entrees, comptes, horodatage, grands=()):
 <th><input id="f-pr" type="search" aria-label="Filtrer par production"></th>
 <th><input id="f-av" type="search" aria-label="Filtrer par interpr\u00e8tes"></th>
 <th><select id="f-c" aria-label="Filtrer par cat\u00e9gorie"><option value="">Toutes</option>{options}</select></th>
+<th><input id="f-dv" type="search" placeholder="jj/mm/aaaa" aria-label="Filtrer par date de derni\u00e8re vision"></th>
+<th><select id="f-l" aria-label="Filtrer par In LIB"><option value="">Tous</option>{options_l}</select></th>
+<th><select id="f-k" aria-label="Filtrer par canal"><option value="">Tous</option>{options_k}</select></th>
 </tr>
 </thead>
 <tbody>
@@ -1133,7 +1240,14 @@ def generer(classeur, sortie):
 
     horodatage = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     grands = grands_realisateurs(enregistrements)
-    page = construire_page(entrees, comptes, horodatage, grands)
+    # Une meme ecriture (casse, accents) n'est montree que sous sa graphie la plus frequente du classeur.
+    graphies = etiquettes([e["canal1"] for e in enregistrements] + [e["canallast"] for e in enregistrements])
+    graphies_lib = etiquettes([e["inlib"] for e in enregistrements])
+    for e in entrees:
+        e["canal"] = graphies.get(normaliser(e["canal"]), e["canal"])
+        e["inlib"] = graphies_lib.get(normaliser(e["inlib"]), e["inlib"])
+    vues = vues_par_canal(entrees)
+    page = construire_page(entrees, comptes, horodatage, grands, vues)
     nb_tr = page.count("<tr data-i=")
     if nb_tr != n:
         raise Arret(f"{nb_tr} lignes de corps pour N = {n}")
@@ -1153,6 +1267,9 @@ def generer(classeur, sortie):
           f"{sum(1 for e in enregistrements if e['fiche_refusee'])}")
     print(f"titres en lien dans la page : {page.count(' target=' + chr(34) + '_blank' + chr(34))}")
     print(f"doublons stricts retires : {len(doublons)}")
+    print(f"visionnage (entrees de la page) : dates {sum(1 for e in entrees if e['vue'])}, "
+          f"in LIB {sum(1 for e in entrees if e['inlib'])}, canal {sum(1 for e in entrees if e['canal'])}")
+    print("vues par canal (cinq premiers) : " + ", ".join(f"{c} {k}" for c, k in vues))
     print(f"grands realisateurs affiches : {len(grands)} (au moins {MIN_GRANDS} lignes cochees) ; "
           f"lignes cochees : {sum(1 for e in enregistrements if e['grand'])}")
     for e, premiere in doublons:

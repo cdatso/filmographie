@@ -31,6 +31,11 @@ Code 0 seulement si TOUT passe ; code 1 sinon, chaque echec nomme.
     correspond (meme titre, meme annee), ni nulle part dans la page si aucune
     cellule publiee (non coloree) ne porte cette valeur ; une fiche coloree
     n'est le lien d'aucun titre.
+(l) visionnage : chaque ligne du corps porte trois cellules de plus (derniere vision, in LIB, canal) dont les valeurs
+    existent au classeur (date, in LIB, canal de last time ou, a defaut, de premiere vision) ; pour un film, un
+    documentaire ou un court-metrage, ce sont celles d'une ligne du classeur de meme titre et de meme annee (celles de
+    la ligne si elle est seule) ; le tableau des vues par canal donne les cinq canaux les plus frequents de la colonne
+    Canal de la page, avec leurs nombres.
 Les liens de titre sont admis en (c) seulement vers les domaines de
 DOMAINES_FICHE, en https.
 
@@ -44,6 +49,7 @@ import html
 import re
 import sys
 import unicodedata
+from datetime import datetime
 from pathlib import Path
 
 import openpyxl
@@ -54,10 +60,9 @@ LIGNES_ENTETE_MAX = 5
 # chaque nom y figure par son empreinte SHA-256 (UTF-8), jamais en clair. A l'execution, la colonne
 # est celle dont le nom a cette empreinte ; une empreinte sans colonne, ou deux colonnes pour une
 # empreinte, est une ERREUR (code non nul). Les trois colonnes que la page montre desormais
-# (production, interpretes, fiche) sont sorties de la liste et rejoignent COLONNES_PUBLIEES.
+# (production, interpretes, fiche) sont sorties de la liste et rejoignent COLONNES_PUBLIEES ; il en va de meme, sur la
+# demande de publication du proprietaire du site (15/12/2026), des deux colonnes de canal (index_vues).
 COLONNES_SURVEILLEES = (
-    "d144c63e39f783e2b53e8e806958249fff5cbaa261db5fe88576ee394bf77a12",
-    "4a12e67b27519b605e7723fc4708a6c896c65fcb6e82f3cd4fabdc6622b2670f",
     "8be51913d5f5bdb44f03a45801b83ad94d5ad4612507c0e56d0e60f921d29094",
     "f24309c4817f65ca524051c328543ce063dbb04c7911f5c013d818dfba983771",
     "66ea03a2c74367408d15858062a7debe9619abcfbc2caa1f9da62736c86c3642",
@@ -70,6 +75,10 @@ URL_ADMISE = "https://www.cdatso.be/"
 DOMAINES_FICHE = ("fr.wikipedia.org", "en.wikipedia.org", "www.wikidata.org",
                   "www.allocine.fr", "www.imdb.com")
 C_PROD, C_AVEC, C_FICHE = "Prod. / Distrib.", "r\u00f4les principaux", "fiche"
+# Colonnes de visionnage, publiees : date de derniere vision, in LIB, canal de premiere vision (reperee par son prefixe),
+# canal de last time.
+C_DATE, C_INLIB, C_CANAL_1, C_CANAL_L = "date (dernier visionage)", "in LIB ?", "canal (1", "canal (last time)"
+NB_CANAUX = 5
 
 # Les colonnes publiees (memes noms que le generateur).
 COLONNES_PUBLIEES = (
@@ -80,6 +89,19 @@ COLONNES_PUBLIEES = (
 )
 # Colonnes dont une cellule coloree n'est jamais publiee : sa valeur ne compte pas comme publique.
 COLORABLES = ("genres", C_PROD, C_AVEC, C_FICHE)
+
+
+def index_vues(entete):
+    """Indices des colonnes de visionnage : date, in LIB, canal de premiere vision, canal de last time."""
+    trouves = []
+    for nom in (C_DATE, C_INLIB, C_CANAL_L):
+        if entete.count(nom) != 1:
+            raise SystemExit(f"ERREUR: colonne de visionnage absente ou en double : {nom!r}")
+        trouves.append(entete.index(nom))
+    premiers = [k for k, n in enumerate(entete) if n.startswith(C_CANAL_1)]
+    if len(premiers) != 1:
+        raise SystemExit("ERREUR: colonne du canal de premiere vision absente ou en double")
+    return [trouves[0], trouves[1], premiers[0], trouves[2]]
 
 
 def url_admise(url):
@@ -127,6 +149,7 @@ def lire_classeur(chemin):
             if nom not in entete:
                 raise SystemExit(f"ERREUR: colonne publiee absente : {nom!r}")
             publiees.append(entete.index(nom))
+        publiees += index_vues(entete)
         noms_non_publies = [n for i, n in enumerate(entete)
                             if n and i not in publiees and n != C_GRANDS]
         empreintes = [hashlib.sha256(n.encode("utf-8")).hexdigest() for n in entete]
@@ -246,6 +269,45 @@ def compter_grands(classeur):
     liste = [(nom, c) for nom, c in comptes.items() if c >= MIN_GRANDS]
     liste.sort(key=lambda x: (normaliser_alpha(famille(x[0])), normaliser_alpha(x[0])))
     return liste
+
+
+def lire_vues(classeur):
+    """Valeurs du classeur pour (l) : dates (jj/mm/aaaa), in LIB et canaux (ecritures du classeur) ; et, par (titre, annee),
+    le nombre de lignes puis les valeurs de ces lignes (dates, in LIB, canaux normalises)."""
+    wb = openpyxl.load_workbook(classeur, read_only=True, data_only=True)
+    try:
+        lignes = list(wb[FEUILLE].iter_rows(values_only=True))
+    finally:
+        wb.close()
+    for k, valeurs in enumerate(lignes[:LIGNES_ENTETE_MAX]):
+        noms = [texte(v) for v in valeurs]
+        if "TITRES" in noms:
+            entete, debut = noms, k + 1
+            break
+    else:
+        raise SystemExit("ERREUR: ligne d'en-tete introuvable")
+    i_d, i_l, i_1, i_2 = index_vues(entete)
+    i_t, i_a = entete.index("TITRES"), entete.index("ann\u00e9e")
+    dates, libs, canaux, par_ligne = set(), set(), set(), {}
+    for valeurs in lignes[debut:]:
+        if len(valeurs) <= max(i_t, i_a) or not texte(valeurs[i_t]):
+            continue
+        def v(i):
+            return valeurs[i] if i < len(valeurs) else None
+        brut = v(i_d)
+        d = brut.strftime("%d/%m/%Y") if hasattr(brut, "strftime") else texte(brut)
+        lib, c1, c2 = texte(v(i_l)), texte(v(i_1)), texte(v(i_2))
+        c = c2 or c1
+        for ensemble, valeur in ((dates, d), (libs, lib), (canaux, c1), (canaux, c2)):
+            if valeur:
+                ensemble.add(valeur)
+        cle = (texte(valeurs[i_t]), texte(valeurs[i_a]))
+        n, ds, ls, cs = par_ligne.setdefault(cle, [0, set(), set(), set()])
+        par_ligne[cle][0] += 1
+        for ensemble, valeur in ((ds, d), (ls, lib), (cs, normaliser_alpha(c))):
+            if valeur:
+                ensemble.add(valeur)
+    return dates, libs, canaux, par_ligne
 
 
 def controler(classeur, chemin_page):
@@ -410,6 +472,69 @@ def controler(classeur, chemin_page):
     if not barre:
         echecs.append("(k) barre de defilement horizontale du haut absente")
     print(f"(k) barre de defilement horizontale du haut : {'presente' if barre else 'ABSENTE'}")
+
+    # (l) visionnage : trois cellules de plus par ligne, valeurs du classeur, tableau des vues par canal
+    dates_cl, libs_cl, canaux_cl, par_ligne = lire_vues(classeur)
+    tiret_l = chr(8212)
+    mal_formees, ecarts_l, compte_canal = 0, [], {}
+    n_date = n_lib = n_canal = 0
+    for tr in re.findall(r"<tr data-i=.*?</tr>", page, re.S):
+        tds = re.findall(r"<td>(.*?)</td>", tr, re.S)
+        if len(tds) != 12:
+            mal_formees += 1
+            continue
+        titre = html.unescape(re.sub(r"<[^>]+>", "", re.split(r"<br>|<details", tds[1])[0]))
+        annee = html.unescape(tds[2])
+        categorie = html.unescape(re.sub(r"<[^>]+>", "", tds[8])).strip()
+        cellules = [html.unescape(x) for x in tds[9:12]]
+        d, lib, can = ("" if x == tiret_l else x for x in cellules)
+        attr = {k: html.unescape(m.group(1)) if (m := re.search(r' data-' + k + '="([^"]*)"', tr)) else None
+                for k in ("dt", "l", "k")}
+        iso = ""
+        if d:
+            try:
+                iso = datetime.strptime(d, "%d/%m/%Y").date().isoformat()
+            except ValueError:
+                ecarts_l.append(f"date mal formee {d!r} sur la ligne de {titre!r}")
+        if (attr["dt"], attr["l"], attr["k"]) != (iso, lib, can):
+            ecarts_l.append(f"attributs de tri ou de filtre incoherents avec les cellules sur la ligne de {titre!r}")
+        if d and d not in dates_cl:
+            ecarts_l.append(f"date {d!r} absente du classeur (ligne de {titre!r})")
+        if lib and lib not in libs_cl:
+            ecarts_l.append(f"in LIB {lib!r} absent du classeur (ligne de {titre!r})")
+        if can and can not in canaux_cl:
+            ecarts_l.append(f"canal {can!r} absent du classeur (ligne de {titre!r})")
+        n_date, n_lib, n_canal = n_date + bool(d), n_lib + bool(lib), n_canal + bool(can)
+        if can:
+            compte_canal[can] = compte_canal.get(can, 0) + 1
+        if not (categorie.startswith(serie) or categorie.startswith(mini)):
+            cle = (titre, annee if annee != tiret_l else "")
+            if cle not in par_ligne:
+                ecarts_l.append(f"aucune ligne du classeur pour {titre!r}")
+                continue
+            n, ds, ls, cs = par_ligne[cle]
+            for nom_c, valeur, permises in (("date", d, ds), ("in LIB", lib, ls), ("canal", normaliser_alpha(can), cs)):
+                if valeur and valeur not in permises:
+                    ecarts_l.append(f"{nom_c} {valeur!r} sans rapport avec la ligne du classeur de {titre!r}")
+                if not valeur and n == 1 and permises:
+                    ecarts_l.append(f"{nom_c} de {titre!r} present au classeur et absent de la page")
+    if mal_formees:
+        ecarts_l.append(f"{mal_formees} lignes du corps n'ont pas les trois cellules de visionnage (douze cellules attendues)")
+    bloc = re.search(r'<table class="vues" id="vues">(.*?)</table>', page, re.S)
+    lues_v = []
+    if not bloc:
+        ecarts_l.append("tableau des vues par canal absent")
+    else:
+        lues_v = [(html.unescape(c), int(k)) for c, k in re.findall(r'<tr><td>(.*?)</td><td class="n">(\d+)</td></tr>', bloc.group(1))]
+    attendues_v = sorted(compte_canal.items(), key=lambda x: (-x[1], normaliser_alpha(x[0]), x[0]))[:NB_CANAUX]
+    if bloc and lues_v != attendues_v:
+        ecarts_l.append(f"tableau des vues par canal {lues_v} different de la colonne Canal de la page {attendues_v}")
+    for e_ in ecarts_l[:20]:
+        echecs.append(f"(l) visionnage : {e_}")
+    if len(ecarts_l) > 20:
+        echecs.append(f"(l) visionnage : {len(ecarts_l) - 20} autres ecarts")
+    print(f"(l) visionnage : dates affichees {n_date}, in LIB {n_lib}, canaux {n_canal} ; tableau des canaux : "
+          f"{', '.join(f'{c} {k}' for c, k in lues_v)} ; ecarts : {len(ecarts_l)}")
 
     return echecs
 

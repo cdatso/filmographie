@@ -8,9 +8,10 @@ La filmographie de Christo Datso, publiée sous `https://www.cdatso.be/filmograp
 Excel tenu à la main (feuille « Films DB »). Le classeur n'est pas dans ce dépôt et n'y entre
 jamais : il porte des colonnes personnelles qui ne sont pas publiées.
 
-Le générateur ne lit que dix-sept colonnes : titre, titre original, catégorie, nom de famille du
+Le générateur lit dix-sept colonnes : titre, titre original, catégorie, nom de famille du
 réalisateur, réalisateur, muet, noir et blanc, durée, année, genres, pays, « série : saison », « série : épisode », nombre
-de DVD, production, interprètes principaux, fiche. Il retire les doublons
+de DVD, production, interprètes principaux, fiche. Il lit aussi, à part, la colonne des grands réalisateurs et quatre colonnes de
+visionnage (date de dernière vision, « in LIB », canal de première vision, canal de dernière vision). Il retire les doublons
 stricts, regroupe les saisons et les épisodes sous le titre de leur série, et écrit une page
 autoportante : tableau lisible sans JavaScript, tri et filtres par un script écrit dans la page,
 aucune ressource externe.
@@ -25,6 +26,12 @@ En tête de page, le panneau « Grands réalisateurs » liste, par ordre alphab�
 les réalisateurs qui ont au moins deux lignes cochées dans la colonne du même nom du classeur, avec leur
 nombre de lignes cochées ; un clic sur un nom filtre la colonne Réalisateur du tableau. Seuls les noms
 et ces nombres sont publiés.
+
+Après la catégorie, le tableau montre trois colonnes de visionnage : la date de dernière vision (jj/mm/aaaa), le lieu de
+la bibliothèque (« In LIB ») et le canal, celui de la dernière vision quand il est renseigné, sinon celui de la
+première. Chacune se trie (cellules vides en dernier ; la date en commençant par la plus récente) et se filtre. Une série
+montre les valeurs de sa ligne générique, sinon la valeur unique de ses lignes ; sa date est la plus récente de ses lignes. Un
+petit tableau, en tête de page, donne les cinq canaux les plus fréquents : une entrée compte pour une vue.
 
 Quand le tableau est plus large que la fenêtre, une barre de défilement horizontale placée au-dessus
 du tableau (collée en haut de la fenêtre) double celle du bas.
@@ -47,7 +54,8 @@ Sur une copie du classeur, jamais sur l'original :
 publiées dans la page (colonnes désignées par l'empreinte de leur nom, jamais nommées dans ce
 dépôt), aucune valeur d'une cellule colorée (genres, production, interprètes, fiche), un détail
 de série égal à son nombre d'épisodes (ou à sa liste de chapitres), comptes cohérents, aucune
-ressource externe, aucun lien hors du site et des domaines de fiche admis, aucun chemin local, aucun titre affiché qui porte encore une mention « DVD », aucune entrée de série sans réalisateur, sans genres ni production à la fois, une liste des grands réalisateurs identique à celle du classeur, la barre de défilement du haut. La page n'est jamais éditée à la
+ressource externe, aucun lien hors du site et des domaines de fiche admis, aucun chemin local, aucun titre affiché qui porte encore une mention « DVD », aucune entrée de série sans réalisateur, sans genres ni production à la fois, une liste des grands réalisateurs identique à celle du classeur, la barre de défilement du haut, des colonnes de visionnage dont les valeurs existent au classeur et un tableau des canaux conforme à la
+colonne Canal de la page. La page n'est jamais éditée à la
 main.
 
 Prérequis : Python 3 et `openpyxl`.
