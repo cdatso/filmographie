@@ -362,6 +362,10 @@ def regrouper_series(enregistrements):
     mots_generiques = [(g, mots(g["titre"])) for g in generiques]
     non_rattaches = []
     for d in details:
+        # Une mini-serie a toujours sa propre entree : ni rattachee a une ligne generique, ni groupee.
+        if d["categorie"] == MINI_SERIE:
+            non_rattaches.append(d)
+            continue
         md = mots(d["titre"])
         meilleur, meilleur_n = None, 0
         for g, mg in mots_generiques:
@@ -379,7 +383,8 @@ def regrouper_series(enregistrements):
     groupes = {}
     ordre = []
     for d in non_rattaches:
-        cle = tuple(mots(d["titre"])[:2])
+        # Cle unique pour une mini-serie (un numero de ligne n'est jamais un mot de titre).
+        cle = (MINI_SERIE, d["ligne"]) if d["categorie"] == MINI_SERIE else tuple(mots(d["titre"])[:2])
         if cle not in groupes:
             groupes[cle] = []
             ordre.append(cle)
@@ -394,7 +399,8 @@ def regrouper_series(enregistrements):
         # Un groupe dont toutes les lignes sont des series documentaires TV est une serie documentaire (detail replie).
         if categorie == SERIE and all(m["categorie"] == DOC_TV for m in membres):
             categorie = SERIE_DOC
-        titre_groupe = titre_de_groupe(membres[0], k)
+        # Le titre d'une mini-serie est celui du classeur, parentheses finales comprises.
+        titre_groupe = membres[0]["titre"] if categorie == MINI_SERIE else titre_de_groupe(membres[0], k)
         # Une ligne dont le titre egale celui du groupe, rangee dans une categorie de detail, est la ligne d'ensemble du groupe.
         ensemble = [m for m in membres if normaliser(m["titre"]) == normaliser(titre_groupe)]
         base = ensemble[0] if len(ensemble) == 1 and len(membres) > 1 else None

@@ -362,7 +362,7 @@ def controler(classeur, chemin_page):
     # (f) detail des series documentaires : autant d'elements que d'episodes comptes
     ecarts_d = 0
     nb_det = 0
-    for _, _, _, tr in rangs:
+    for titre, _, _, tr in rangs:
         m = re.search(r'<details class="detail">.*?<ol>(.*?)</ol>', tr, re.S)
         if not m:
             continue
@@ -372,7 +372,7 @@ def controler(classeur, chemin_page):
         textes = [html.unescape(x) for x in re.findall(r"<li>(.*?)</li>", m.group(1), re.S)]
         if e and int(e.group(1)) != n_li and textes not in chapitres:
             ecarts_d += 1
-            echecs.append(f"(f) detail de {n_li} elements pour {e.group(1)} episodes")
+            echecs.append(f"(f) {titre!r} : detail de {n_li} elements pour {e.group(1)} episodes")
     print(f"(f) details de series : {nb_det} ; en desaccord avec le nombre d'episodes : {ecarts_d}")
     noms_trouves = [n for n in noms_non_publies
                     if n in page or html.escape(n) in page]
